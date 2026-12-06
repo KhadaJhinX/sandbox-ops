@@ -44,6 +44,7 @@
 | 完整性 | **6753 个文件** 基线，少一个即 FAIL |
 | 内存护栏 | 触发 2 分钟一次，关键进程 `oom_score_adj=-900`，两档水位回收 |
 | 隧道 | 三路并存：cloudflared / cpolar / frp |
+| 保活层数 | **三层**：cron 内环 → 哨兵容器（restart:always）→ Cloudflare Worker 判死 |
 | 单轮同步耗时 | memory-sync 7.3s + docs-sync 16.2s ≈ 23s |
 
 ---
@@ -52,14 +53,20 @@
 
 ```
 scripts/
+  bootstrap.sh          一键自举：容器重建后一条命令恢复全部
+  sentinel.sh           哨兵容器（restart:always）每 60s 拉起 devtop
+  ensure-host-cron.sh   重建宿主 /etc/cron.d，让 cron 在容器重建后仍在
   devtop-keepalive.sh   内环保活：补二进制、补配置、拉起隧道
+  cpolar-up.sh / frpc-up.sh / cpolar-ssh-up.sh  三路隧道拉起
+  sb-tunnel-clear.sh    清理僵死的隧道会话
   selfkeep/             登录态续期与 token 滚动
   healthcheck.sh        巡检：容器 / 隧道 / 磁盘 / 内存 / 完整性 / 凭据
   mem-guard.sh          OOM 护栏：oom_score_adj + 两档分级回收
   host-watchdog.sh      宿主侧看门狗
   backup/kj-backup.sh   每日全量（tgz + sha256 + .done）
   backup/kj-resume.sh   整点自愈：断点续传 / 残包重打
-  manifest-check.sh     业务目录完整性基线
+  manifest-check.sh     业务目录完整性基线（manifest-daily.sh 每周重建）
+  verify-all.sh         120 行全量确认：把所有修复点复验一遍
   secret-scan.sh        明文凭据扫描（每日 06:00）
   log-trim.sh           日志轮转
   cert-guard.sh         ACME 证书续期守护
