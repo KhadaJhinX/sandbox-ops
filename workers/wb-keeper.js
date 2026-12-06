@@ -14,7 +14,7 @@
  */
 
 const DEFAULT_HOST = '<SANDBOX_HOST>';
-const DEFAULT_GW = 'https://webview.e2b.gz2.sandbox.cloudstudio.club/?x-cs-sandbox-id=<YOUR_SANDBOX_ID>&x-cs-sandbox-port=3000';
+const DEFAULT_GW = '<WEBVIEW_URL_WITH_SANDBOX_ID>';   // 形如 https://webview.<vendor>/?x-cs-sandbox-id=<ID>&x-cs-sandbox-port=3000
 const TOKEN_PATH = (env.KV_SEED_PATH || '');   // 仅本地调试用；线上走 env.WB_TOKEN / KV
 
 /* ---------- Connect 协议：帧 = 0x00 + 4字节大端长度 + JSON ---------- */
