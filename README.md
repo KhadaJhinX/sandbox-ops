@@ -76,7 +76,7 @@ scripts/
   crontab-watch.sh      crontab 漂移监控
   biz.sh                业务自动化调度 wrapper
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
-docs/                   六篇设计文档 + reports/（4 份迁移与审计交付报告）
+docs/                   七篇设计文档 + reports/（4 份迁移与审计交付报告）
 RESTORE.md              恢复手册：从零到可用
 deploy/                 容器编排：docker-compose.example.yml + 为什么"全目录挂载"能救卡死
 configs/                示例配置（值全部是占位符）
@@ -94,6 +94,7 @@ configs/                示例配置（值全部是占位符）
 | [docs/oom.md](docs/oom.md) | 无 swap 下怎么不被 OOM 杀：预算、阈值、`oom_score_adj` 分级 |
 | [docs/tunnel.md](docs/tunnel.md) | cpolar / frp / CF Tunnel / Tailscale 四路对比与适用边界 |
 | [docs/gotchas.md](docs/gotchas.md) | 七个真踩过的坑（TZ、overlayfs、hairpin NAT、随机容器泄漏…） |
+| [docs/desktop.md](docs/desktop.md) | Web 桌面暴露：TLS 端口、basic auth、WebSocket 超时、临时链接风险 |
 
 ---
 
