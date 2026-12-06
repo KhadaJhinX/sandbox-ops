@@ -75,6 +75,8 @@ scripts/
   cf-watch.sh           读 Cloudflare KV 核对「沙箱外保活」真实状态（纯观测，独立 cron）
   log-trim.sh           日志轮转
   cert-guard.sh         ACME 证书续期守护
+  ssh-autoban.sh        SSH 爆破自动封禁（nft/firewalld 双后端 + 动态白名单）
+  server-expiry.sh      服务器到期提醒（分档发信，配置在 conf/ 下）
   domain-watch.py       域名/证书到期监控与告警
   crontab-watch.sh      crontab 漂移监控
   biz.sh                业务自动化调度 wrapper
