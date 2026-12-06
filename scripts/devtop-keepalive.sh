@@ -6,7 +6,21 @@ log(){ echo "$(date '+%F %T') $*" >> $LOG; }
 NEED_HUP=0
 
 # 1. root 密码
-echo "root:${SSH_PASS:?请设置 SSH_PASS}" | chpasswd 2>/dev/null   # SSH 口令由环境变量注入，不写死
+#    口令由环境变量注入，不写死。两种变量名都认：
+#      · SSH_PASS     —— cron 里显式 export 的名字（推荐）
+#      · SSH_PASSWORD —— docker-compose 注入的名字（与 deploy/docker-compose.example.yml 一致）
+#    两者都没设时**明确报错并跳过本条**，而不是静默不改：静默失败会让人以为口令已同步。
+_root_pw="${SSH_PASS:-${SSH_PASSWORD:-}}"
+if [ -n "$_root_pw" ]; then
+  if echo "root:$_root_pw" | chpasswd 2> /dev/null; then
+    log "root 口令已同步"
+  else
+    log "WARN chpasswd 执行失败（非 root 或系统无 chpasswd），root 口令未同步"
+  fi
+else
+  log "WARN 未设 SSH_PASS/SSH_PASSWORD，跳过 root 口令同步（其余自愈照常）"
+fi
+unset _root_pw
 
 # 2. ssh 自愈（authorized_keys + drop-in）
 mkdir -p /root/.ssh /etc/ssh/sshd_config.d

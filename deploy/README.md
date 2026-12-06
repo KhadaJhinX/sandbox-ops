@@ -62,7 +62,12 @@ logging:
 |---|---|
 | `CUSTOM_USER` | 自定义登录用户名 |
 | `PASSWORD` | Web 登录口令 |
-| `SSH_PASSWORD` | 容器内 SSH 口令 |
+| `SSH_PASSWORD` | 容器内 SSH 口令（`keep/devtop-keepalive.sh` 也接受别名 `SSH_PASS`） |
 
 > 这个文件里**没有一行明文口令**。之前把口令写在注释里（"登录：xxx / yyy"）的习惯已经清掉了——
 > 注释也是仓库内容，一样会泄露。
+
+> ⚠️ **两个变量名的来历**：compose 走 `SSH_PASSWORD`（官方镜像的约定），cron 里更习惯写
+> `SSH_PASS`。`devtop-keepalive.sh` 两个都认，顺序是 `SSH_PASS` → `SSH_PASSWORD`。
+> 两者都没设时它**不会静默跳过**，而是往 `keepalive.log` 写一行 `WARN 未设 SSH_PASS/SSH_PASSWORD` —— 
+> 这条日志就是「root 口令没同步」的唯一线索，巡检时值得看。
