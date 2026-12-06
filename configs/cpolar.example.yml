@@ -1,0 +1,12 @@
+# cpolar 客户端配置示例：复制成 cpolar.yml 并填入真实值
+# ⚠️ 真实文件含 token，必须留在 .gitignore 里
+authtoken: <YOUR_CPOLAR_TOKEN>
+tunnels:
+  ssh:
+    proto: tcp
+    addr: 22
+    region: cn_vip
+  web:
+    proto: http
+    addr: 8000
+    subdomain: <YOUR_SUBDOMAIN>

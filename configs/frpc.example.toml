@@ -1,0 +1,12 @@
+# frp 客户端配置示例
+serverAddr = "<YOUR_RELAY_SERVER>"
+serverPort = 7000
+auth.method = "token"
+auth.token = "<YOUR_FRP_TOKEN>"
+
+[[proxies]]
+name = "ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = <YOUR_REMOTE_PORT>

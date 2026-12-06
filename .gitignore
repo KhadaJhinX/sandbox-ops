@@ -1,0 +1,24 @@
+# 真实配置与凭据
+cpolar.yml
+frpc.toml
+*.env
+*.env.*
+*_token
+secrets*
+*.pem
+*.key
+*.jar
+
+# 备份产物
+*.tgz
+*.sha256
+*.done
+guard/
+
+# 运行时
+*.log
+logs/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
