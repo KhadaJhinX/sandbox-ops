@@ -1,0 +1,34 @@
+# workbuddy-devtop — 凭据全部来自 .env
+#   凭据来自 .env（本文件不含任何口令）
+#   系统账号（SSH 22）  : root 与自定义用户，口令同样来自 .env
+# v7 改造：全部目录挂载，无单文件挂载（沙箱休眠恢复不再导致容器启动卡死）
+services:
+  workbuddy-devtop:
+    image: docker.cnb.cool/fuliai/devtop/base:1.8
+    container_name: workbuddy-devtop
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+      - CUSTOM_USER=${CUSTOM_USER:-<you>}
+      - PASSWORD=${PASSWORD}
+      - SSH_PASSWORD=${SSH_PASSWORD:?请在 .env 中设置}
+      - LC_ALL=zh_CN.UTF-8
+    volumes:
+      - ./config:/config
+      - /workspace:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config/cont-init:/custom-cont-init.d
+    ports:
+      - 0.0.0.0:3000:3000
+      - 0.0.0.0:3001:3001
+      - 0.0.0.0:2222:22
+    shm_size: "5gb"
+    restart: unless-stopped

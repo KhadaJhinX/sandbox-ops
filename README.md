@@ -78,6 +78,7 @@ scripts/
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
 docs/                   六篇设计文档 + reports/（4 份迁移与审计交付报告）
 RESTORE.md              恢复手册：从零到可用
+deploy/                 容器编排：docker-compose.example.yml + 为什么"全目录挂载"能救卡死
 configs/                示例配置（值全部是占位符）
 ```
 
