@@ -71,6 +71,7 @@ scripts/
   gui-remote/           GUI 远程四件套：start / keep-app / gate.js / stop（配 docs/gui-remote.md）
   sites-up.sh           站点拉起：幂等判断 + 内存/CPU 限额 + 反代挂载（示例已剔除商业站点）
   secret-scan.sh        明文凭据扫描（每日 06:00）
+  cf-watch.sh           读 Cloudflare KV 核对「沙箱外保活」真实状态（纯观测，独立 cron）
   log-trim.sh           日志轮转
   cert-guard.sh         ACME 证书续期守护
   domain-watch.py       域名/证书到期监控与告警
