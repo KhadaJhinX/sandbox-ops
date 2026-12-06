@@ -45,6 +45,7 @@
 | 内存护栏 | 触发 2 分钟一次，关键进程 `oom_score_adj=-900`，两档水位回收 |
 | 隧道 | 三路并存：cloudflared / cpolar / frp |
 | 保活层数 | **三层**：cron 内环 → 哨兵容器（restart:always）→ Cloudflare Worker 判死 |
+| 容器内编排 | 8 个脚本 / 585 行：镜像、主进程监督、环境自举、Chromium 治理、凭据校验、换镜像回滚 |
 | 单轮同步耗时 | memory-sync 7.3s + docs-sync 16.2s ≈ 23s |
 
 ---
@@ -78,6 +79,7 @@ scripts/
   crontab-watch.sh      crontab 漂移监控
   biz.sh                业务自动化调度 wrapper
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
+dsh/                    容器内远景：镜像 + 主进程监督 + 内存自限 + Chromium 治理（配 dsh/README.md）
 docs/                   八篇设计文档 + reports/（4 份迁移与审计交付报告）
 RESTORE.md              恢复手册：从零到可用
 deploy/                 容器编排：docker-compose.example.yml + 为什么"全目录挂载"能救卡死

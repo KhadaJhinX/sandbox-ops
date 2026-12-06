@@ -1,0 +1,83 @@
+# 派生镜像：在 node:24-bookworm-slim 上补齐老机（CentOS8 宿主机）已有的工具链。
+#
+# 背景：老机 DSH 直接跑在宿主机，/usr/local/bin 有 130+ 入口（impacket 全套、
+# pwntools、jadx/adb/apktool/wabt 软链、asset 等）。迁进容器后这些全丢，
+# 表现为 Purge 面板数字不对、REA/craft 技能"看着有、用着没有"。
+#
+# 本镜像负责三件事：
+#   1. 系统包：nmap / python3 / libpcap / 网络诊断 / 编译工具
+#   2. Python 工具：impacket（含 secretsdump.py 等 40+ 入口）、pwntools（pwn/checksec/...）
+#   3. vendor 软链：jadx / adb / apktool / wabt（运行期由 /opt/dsh 挂载提供实体）
+FROM node:24-bookworm-slim
+
+RUN set -eux; \
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+      [ -f "$f" ] && sed -i 's|deb.debian.org|mirrors.aliyun.com|g; s|security.debian.org|mirrors.aliyun.com|g' "$f" || true; \
+    done; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl wget git rsync openssh-client libcap2-bin \
+      nmap python3 python3-pip python3-dev \
+      jq procps less unzip zip vim-tiny file \
+      libpcap0.8 libpcap-dev \
+      iproute2 net-tools dnsutils tcpdump socat netcat-openbsd \
+      binutils gcc libc6-dev make \
+    ; rm -rf /var/lib/apt/lists/*
+
+# impacket：老机靠它提供 secretsdump.py / psexec.py / wmiexec.py 等 40+ 入口
+# pwntools：老机靠它提供 pwn / checksec / asm / disasm / ROPgadget / shellcraft 等
+# 其余是当时 /usr/local/bin 里顺带装上的 Python 入口（flask / pygmentize / idna / mako-render ...）
+RUN pip3 install --no-cache-dir --break-system-packages \
+      -i https://mirrors.aliyun.com/pypi/simple/ \
+      impacket \
+      pwntools \
+      ROPGadget \
+      pycryptodomex \
+      flask \
+      pygments \
+      idna \
+      mako \
+      pyserial \
+      rpyc \
+      ldapdomaindump \
+      pyspnego \
+      chardet \
+      websockets \
+      requests
+
+# vendor 工具软链：实体在 /opt/dsh/vendor（bind mount），构建期建的是悬空软链，
+# 运行期挂载后自动生效。supervise.sh 里还会幂等重建一次，双保险。
+RUN set -eux; \
+    ln -sf /opt/dsh/vendor/rea-tools/jadx/bin/jadx /usr/local/bin/jadx; \
+    ln -sf /opt/dsh/vendor/rea-tools/android/platform-tools/adb /usr/local/bin/adb; \
+    for b in wasm2c wasm2wat wasm-interp wasm-objdump wasm-stats wasm-strip \
+             wasm-validate wast2json wat2wasm wat-desugar spectest-interp; do \
+      ln -sf "/opt/dsh/vendor/rea-tools/wabt/bin/$b" "/usr/local/bin/$b"; \
+    done; \
+    printf "%s\n" "#!/bin/sh" \
+      "exec /opt/dsh/vendor/rea-tools/jdk21/bin/java -jar /opt/dsh/vendor/rea-tools/apktool/apktool.jar \"\$@\"" \
+      > /usr/local/bin/apktool; \
+    chmod +x /usr/local/bin/apktool
+
+# nuclei 模板目录（老机 /opt/data/nuclei-templates，purge config.json 里写死了这个路径）
+RUN mkdir -p /opt/data
+
+WORKDIR /opt/dsh
+
+# 2026-11-14 补齐：老机 CentOS 自带、新镜像缺的两个命令（ncat/arping）。
+# 放在最后单独一层，避免改动前面 apt/pip 层导致整镜像重建。
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ncat iputils-arping; \
+    rm -rf /var/lib/apt/lists/*; \
+    command -v ncat; command -v arping
+
+# 2026-11-14 补齐：老机 rpm 里有、新镜像缺的诊断/调试工具（wp4-tools 缺口清单）
+# tshark 装包会问「是否允许非 root 抓包」，用 debconf 预置为否，避免构建卡住。
+RUN set -eux; \
+    echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections; \
+    DEBIAN_FRONTEND=noninteractive apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      iputils-ping whois gnupg tshark gdb cmake strace ltrace valgrind; \
+    rm -rf /var/lib/apt/lists/*; \
+    for b in ping whois gpg tshark gdb cmake strace ltrace valgrind; do command -v "$b" || { echo "MISSING $b"; exit 1; }; done
