@@ -1,7 +1,7 @@
 #!/bin/bash
 # cpolar SSH 进机通道守卫（2026-11-15 新增，替代 devtop-keepalive.sh:41 的 pgrep 判断）
 #
-# 背景：keep/cpolar/cpolar.yml 的 ssh 隧道（1.tcp.<YOUR_TUNNEL_HOST>:<YOUR_PORT> → 本机 22）是
+# 背景：keep/cpolar/cpolar.yml 的 ssh 隧道（<YOUR_TUNNEL_HOST>:<YOUR_PORT> → 本机 22）是
 #       沙箱**唯一**的 SSH 进机通道；Windows 侧的反向隧道（-R 2222）也依赖它。
 #       旧逻辑只用 `pgrep -x cpolar` 判断在不在，而 cpolar-dsh（香港实例，2026-11-16 已移除）本身就
 #       占着一个 cpolar 进程 → SSH 实例死了永远拉不起来。
@@ -9,7 +9,7 @@
 #         · 2222 反向隧道随之消失 → 三端记忆同步全部"本地离线"
 #         · 用户从外边再也 ssh 不进来
 #
-# 判据：**从本机拨一次 1.tcp.<YOUR_TUNNEL_HOST>:<YOUR_PORT>，能拿到 SSH banner 才算健康**
+# 判据：**从本机拨一次 <YOUR_TUNNEL_HOST>:<YOUR_PORT>，能拿到 SSH banner 才算健康**
 #       （比看进程/看 4443 连接都准，2026-11-15 实测 inside probe 可行）。
 #       探针失败才重启，且 120s 内最多重启一次，避免抖动打死正在连的隧道。
 set -u
@@ -36,7 +36,7 @@ probe() {
   python3 - <<'PY' 2>/dev/null
 import socket, sys
 try:
-    s = socket.create_connection(("1.tcp.<YOUR_TUNNEL_HOST>", <YOUR_PORT>), 8)
+    s = socket.create_connection(("<YOUR_TUNNEL_HOST>", <YOUR_PORT>), 8)
     s.settimeout(6)
     b = s.recv(64)
     s.close()

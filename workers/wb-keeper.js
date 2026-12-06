@@ -85,8 +85,8 @@ async function beat(env) {
 /* ---------- 2) 桌面网关 ping ---------- */
 async function ping(env) {
   const url = env.GW_URL || DEFAULT_GW;
-  // 桌面网关需要 HTTP Basic（root:<YOUR_SSH_PASS>），否则返回 401，平台可能不记为"有会话"
-  const auth = 'Basic ' + btoa(env.GW_BASIC || 'root:<YOUR_SSH_PASS>');
+  // 桌面网关需要 HTTP Basic（由 env.GW_BASIC 注入），否则返回 401，平台可能不记为「有会话」
+  const auth = 'Basic ' + btoa(env.GW_BASIC || '<user>:<pass>');
   const r1 = await fetch(url, { redirect: 'manual', headers: { authorization: auth } });
   const cookies = (r1.headers.getSetCookie ? r1.headers.getSetCookie() : [])
     .map((c) => c.split(';')[0])

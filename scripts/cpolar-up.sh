@@ -1,6 +1,6 @@
 #!/bin/bash
 # cpolar 统一守卫 v2（2026-11-19）
-#  - 主(SSH 1.tcp.<YOUR_TUNNEL_HOST>:<YOUR_PORT>) + 备选(HTTP khadajhin-local) 各自独立管理
+#  - 主(SSH <YOUR_TUNNEL_HOST>:<YOUR_PORT>) + 备选(HTTP khadajhin-local) 各自独立管理
 #  - 判据只信「入口探针」：<YOUR_PORT> 拿 SSH banner；khadajhin-local 回 200
 #  - 进程身份用 CPOLAR_ROLE 环境变量标记（/proc/PID/environ），不靠 pgrep 猜、不按名字乱杀
 #  - 失败才重启，每条 120s 内最多一次；先杀本角色旧进程再起新的
@@ -17,7 +17,7 @@ probe_ssh(){
   python3 - <<'PY' 2>/dev/null
 import socket, sys
 try:
-    s = socket.create_connection(("1.tcp.<YOUR_TUNNEL_HOST>", <YOUR_PORT>), 8)
+    s = socket.create_connection(("<YOUR_TUNNEL_HOST>", <YOUR_PORT>), 8)
     s.settimeout(6)
     b = s.recv(64)
     s.close()

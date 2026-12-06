@@ -6,7 +6,7 @@ log(){ echo "$(date '+%F %T') $*" >> $LOG; }
 NEED_HUP=0
 
 # 1. root 密码
-echo "root:<YOUR_SSH_PASS>" | chpasswd 2>/dev/null   # SSH 口令按用户要求固定为 <YOUR_SSH_PASS>，不随 Web 登录口令变
+echo "root:${SSH_PASS:?请设置 SSH_PASS}" | chpasswd 2>/dev/null   # SSH 口令由环境变量注入，不写死
 
 # 2. ssh 自愈（authorized_keys + drop-in）
 mkdir -p /root/.ssh /etc/ssh/sshd_config.d

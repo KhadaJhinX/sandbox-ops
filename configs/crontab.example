@@ -31,7 +31,7 @@ TZ=Asia/Shanghai
 # 沙箱外保活（wb-keeper）健康度观测：读 CF KV 的 lastPingCode/lastPull/left，只写 cf-watch.log。
 #   不发信、不写告警专线文件；判死发信归 Cloudflare 的 wb-watch。
 */30 * * * * /usr/bin/flock -n /tmp/cf-watch.lock /bin/bash ${KJ_ROOT}/keep/cf-watch.sh >/dev/null 2>&1
-# 业务自动化（迁自云端 <YOUR_SERVER_IP>）
+# 业务自动化（迁自旧云主机）
 */30 * * * * /bin/bash ${KJ_ROOT}/keep/biz.sh domain
 0 6 * * * /bin/bash ${KJ_ROOT}/keep/biz.sh daily
 # 皮皮虾（New API）每日签到：已按用户要求于 2026-11-16 删除（跑不通，且 06:30 违反
