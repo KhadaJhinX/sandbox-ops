@@ -67,6 +67,7 @@ scripts/
   backup/kj-resume.sh   整点自愈：断点续传 / 残包重打
   manifest-check.sh     业务目录完整性基线（manifest-daily.sh 每周重建）
   verify-all.sh         120 行全量确认：把所有修复点复验一遍
+  hooks/                容器 init/profile 钩子（重建后自动恢复环境）
   sites-up.sh           站点拉起：幂等判断 + 内存/CPU 限额 + 反代挂载（示例已剔除商业站点）
   secret-scan.sh        明文凭据扫描（每日 06:00）
   log-trim.sh           日志轮转
@@ -75,7 +76,7 @@ scripts/
   crontab-watch.sh      crontab 漂移监控
   biz.sh                业务自动化调度 wrapper
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
-docs/                   六篇设计文档，见下
+docs/                   六篇设计文档 + reports/（4 份迁移与审计交付报告）
 RESTORE.md              恢复手册：从零到可用
 configs/                示例配置（值全部是占位符）
 ```
