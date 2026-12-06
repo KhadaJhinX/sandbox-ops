@@ -1,0 +1,106 @@
+# 沙箱 cron 全量编排示例（17 条有效任务）
+# ─────────────────────────────────────────────────────────────
+# 这份文件本身就是设计文档：任务分组、时刻约定、每条为什么这么挂。
+# 使用时把 ${KJ_ROOT} 换成你的项目根，并确认每行指向的脚本存在。
+#
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+SHELL=/bin/bash
+# 沙箱的 /etc/localtime 是 Etc/UTC，只有交互式 shell 靠容器 ENV 里的 TZ 才显示北京时间。
+# cron 起作业时不会继承 daemon 的 TZ，脚本里的 `date` 会退回 UTC（表现为日志时间差 8 小时、
+# 跨零点算错日期）。这一行把 TZ 显式注入每个作业，等价于老机的 CRON_TZ=Asia/Shanghai。
+TZ=Asia/Shanghai
+# ── 定点任务时刻约定（2026-11-16 用户明确要求）────────────────────────────
+# 每天的定点任务只允许两个时刻：00:00 和 06:00。不要再出现 04:25 / 05:10 / 06:30
+# 这类零散时刻；需要多个步骤时用 wrapper 串起来，全部挂在 00:00 或 06:00 上。
+# 高频轮询类（*/2 */3 */10 */30 以及每小时的整点任务）不属于定点任务，不受此限。
+*/2 * * * * ${KJ_ROOT}/keep/devtop-keepalive.sh
+@reboot sleep 15; ${KJ_ROOT}/keep/devtop-keepalive.sh
+*/3 * * * * ${KJ_ROOT}/keep/selfkeep/run.sh
+@reboot sleep 40; ${KJ_ROOT}/keep/selfkeep/run.sh
+# 2026-11-24 用户定稿：每天一份全量（v16，本地与 OneDrive 各持 7 份，无增量逻辑），固定 22:00
+0 22 * * * /bin/bash ${KJ_ROOT}/keep/backup/kj-backup.sh >/dev/null 2>&1
+# 整点自愈：① tgz+sha256 齐但缺 .done → 续传不重压；② tgz 无 sha256 且停写 ≥30min
+# （容器/平台重启把 tar 杀掉）→ 丢弃残包，重打当天这份。没有它，任何一次意外中断都会让
+# 当天的备份静默丢失，直到第二天 22:00。
+0 * * * * /bin/bash ${KJ_ROOT}/keep/backup/kj-resume.sh >/dev/null 2>&1
+# 巡检（迁自老机 healthcheck.sh，已按新架构重写）
+*/10 * * * * /usr/bin/flock -n /tmp/healthcheck.lock /bin/bash ${KJ_ROOT}/keep/healthcheck.sh >/dev/null 2>&1
+# 内存安全线 / OOM 护栏：给关键进程压 oom_score_adj，并在 anon+shmem 超 75%/88% 时
+# 分级回收 Chromium 与构建进程，避免内核 OOM killer 随机挑中 sshd/cloudflared 导致失联。
+*/2 * * * * /usr/bin/flock -n /tmp/mem-guard.lock /bin/bash ${KJ_ROOT}/keep/mem-guard.sh >/dev/null 2>&1
+# 沙箱外保活（wb-keeper）健康度观测：读 CF KV 的 lastPingCode/lastPull/left，只写 cf-watch.log。
+#   不发信、不写告警专线文件；判死发信归 Cloudflare 的 wb-watch。
+*/30 * * * * /usr/bin/flock -n /tmp/cf-watch.lock /bin/bash ${KJ_ROOT}/keep/cf-watch.sh >/dev/null 2>&1
+# 业务自动化（迁自云端 <YOUR_SERVER_IP>）
+*/30 * * * * /bin/bash ${KJ_ROOT}/keep/biz.sh domain
+0 6 * * * /bin/bash ${KJ_ROOT}/keep/biz.sh daily
+# 皮皮虾（New API）每日签到：已按用户要求于 2026-11-16 删除（跑不通，且 06:30 违反
+# 「定点任务只允许 00:00 / 06:00」的约定）。脚本仍留在 apps/ops-scripts/pipixia-checkin，
+# 以后要恢复只需在此加一行。
+# 记忆任务已合并，见文件下部「三端记忆系统」段（2026-11-17 用户要求三条并两条）
+
+# 2026-11-18：wb-alert.py 已整条删除（它原本的 4 项检查全部并入 healthcheck.sh 第 5a 段：
+#   selfkeep 连续失败 / wb_token 余量 <12h / 磁盘 / 巡检 fail，后两项与 healthcheck 本就重复）。
+#   沙箱内允许发 QQ 邮件的只剩一处：域名监控（biz.sh domain → apps/ops-scripts/domain-watch.py）；
+#   「沙箱彻底死掉」的判死发信在沙箱外，由 Cloudflare Worker wb-watch 负责。
+# 服务器续费提醒（默认关闭）。以后换到需要续费的云服务器时：
+#   1) 改 apps/ops-private/server-expiry.conf 里的 EXPIRY / NAME / IP
+#   2) 取消下面这行注释，再 crontab 本文件即可
+# 0 9 * * * /bin/bash ${KJ_ROOT}/apps/ops-scripts/server-expiry.sh >/dev/null 2>&1
+*/10 * * * * /bin/bash ${KJ_ROOT}/keep/ensure-host-cron.sh >/dev/null 2>&1
+0 * * * * /bin/bash ${KJ_ROOT}/keep/log-trim.sh >/dev/null 2>&1
+# 2026-11-17 三处降频（用户确认）：domain 15→30、log-trim 30→60、ensure-host-cron 2→10
+# 2026-11-18 再降一处：cf-watch 10→30（它是纯日志观测，判死去抖阈值本来就是 60min，10min 采样是 6 倍超采）
+# 2026-11-17 删除：sql_mode 已固化到容器（去掉 --sql-mode 命令行覆盖，改由 mysqld-auto.cnf 提供），不再需要每 15 分钟兜底
+# WorkBuddy 档案镜像（本地 .workbuddy -> 本地 mnemon -> 云端 docs，单向补齐）
+#PAUSE sync-wb-docs 保持停用（2026-11-19 用户定稿）：三端最终一致，但 WorkBuddy 与云端 DSH **不直接接触**——
+#  内容统一经「WorkBuddy → 本地DSH → 沙箱DSH」间接流转，由 dsh-memory-merge.py / dsh-docs-sync.py 承担。
+#  因此云端 documents/ 里出现 workbuddy-*.md 是符合设计的（来自本地 DSH 镜像），不是被本条推上去的。
+#  恢复时删掉下一行行首的 "# " 即可（2026-11-19 从说明文字里拆出来单独成行，避免误删 # 后整行报废）：
+# */30 * * * * /usr/bin/python3 ${KJ_ROOT}/keep/sync-wb-docs.py >/dev/null 2>>${KJ_ROOT}/keep/logs/sync-wb-docs.err
+
+# ── 三端记忆系统（2026-11-17 用户最终定义的两级链路）──────────────────────
+#   ① 沙箱 DSH <-> 本地 DSH：完全同步（记忆 + 文档 + 各种东西）
+#   ② 本地 DSH <-> 本地 WorkBuddy：每晚 21:00，由 WorkBuddy 内置定时任务负责
+#   ③ 本地 WorkBuddy <-> 云端(沙箱) DSH：**零操作**，禁止直连
+#
+# ① 由两条 cron 承担（2026-11-17 用户要求：三条合并成两条，时刻写全不写 */10）：
+#
+#   组 A —— 0,10,20,30,40,50（每 10 分钟第 0 分钟档）
+#     mnemon-files.sh 串行跑 dsh-memory-sync.py + dsh-docs-sync.py
+#       · dsh-memory-sync.py  → MEMORY.md 双向 + local-dsh-longterm 镜像
+#       · dsh-docs-sync.py    → documents/active 档案双向 + index.json 合并校准
+#     两者不共享任何文件，可以串在一起；顺序是「先写文档正文，再校索引」。
+#     实测总耗时 memory-sync 7.3s + docs-sync 16.2s ≈ 23s。
+#
+#   组 B —— 5,15,25,35,45,55（每 10 分钟第 5 分钟档）
+#     dsh-memory-merge.py → mnemon.db insights/edges 并集 + runtime memories.json
+#
+#   **不能三合一的硬原因**：dsh-memory-sync 与 dsh-memory-merge 都写
+#   runtime/MEMORY.md（前者加「云端事实」节、后者整份重建），同分钟跑会互相覆盖。
+#   拆成 0 档 / 5 档正好把这一对分开，且与 docs-sync 无冲突。
+#
+# 2026-11-17 新增文档层：此前 documents 从没人同步，实测云端 343 篇 / 本地 321 篇，
+# 且 7 篇 workbuddy-*.md 本地每晚还在更新、云端停在 11-08 旧快照。
+0,10,20,30,40,50 * * * * /bin/bash ${KJ_ROOT}/keep/mnemon-files.sh >/dev/null 2>>${KJ_ROOT}/keep/logs/mnemon-files.err
+5,15,25,35,45,55 * * * * ${KJ_ROOT}/keep/dsh-memory-merge.py >/dev/null 2>>${KJ_ROOT}/keep/logs/dsh-memory-merge.err
+
+# 2026-11-19 用户定稿：52frp 流量余额告警（frp-traffic-alert.py）整条删除 ——
+#   frp 只保留隧道本体（frpc-up.sh 保活 + healthcheck 的 frpc 存活项），不再监控流量余额。
+#   沙箱内发信者只剩「域名监控」（biz.sh domain → domain-watch.py）；
+#   沙箱彻底死掉的判死仍由沙箱外 Cloudflare Worker wb-watch 负责。
+
+# 业务目录完整性闸门：基线 6753 个文件，少一个/被清空就 FAIL。
+# 2026-11-17 加固：scan() 排除 OS 垃圾(.DS_Store/Thumbs.db/desktop.ini)、运行时日志
+#   (*.log、data/logs/*)、SQLite 瞬时文件(*-wal/*-shm/*-journal) —— 这些非业务文件
+#   被清理/轮转/checkpoint 后会触发 FAIL 假阳性甚至永久死锁。
+# check 每天跑、gen 每周日跑，且 gen 严格排在 check 成功之后（wrapper 里保证）。
+#
+# 定点任务时刻约定（2026-11-18 用户 m00667 定案）：**全环境只有一个定点任务不在 06:00，
+# 就是备份在 22:00**；其余每天一次的定点任务一律 06:00。
+#  06:00  biz.sh daily(微信日报) / manifest-daily(本段) / secret-scan / 宿主 kj-acme
+#  22:00  kj-backup.sh
+# 每小时整点的 kj-resume / log-trim、以及 */N 轮询类任务不属此约定。
+0 6 * * * /bin/bash ${KJ_ROOT}/keep/manifest-daily.sh >/dev/null 2>&1
+# 2026-11-17 新增：每天 06:00 扫一遍记忆库，确认没有明文凭据入库（conf/secrets.list 为准）
+0 6 * * * /bin/bash ${KJ_ROOT}/keep/secret-scan.sh >/dev/null 2>&1
