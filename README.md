@@ -74,7 +74,6 @@ scripts/
   manifest-check.sh     业务目录完整性基线（manifest-daily.sh 每周重建）
   verify-all.sh         129 行 / 27 项全量复验：把所有修复点重跑一遍
   hooks/                容器 init/profile 钩子（重建后自动恢复环境）
-  gui-remote/           GUI 远程四件套：start / keep-app / gate.js / stop（配 docs/gui-remote.md）
   sites-up.sh           站点拉起：幂等判断 + 内存/CPU 限额 + 反代挂载（示例已剔除商业站点）
   secret-scan.sh        明文凭据扫描（每 30 分钟；容器内可改写 + 宿主只读两层）
   secret-scan-host.py   宿主侧明文巡检（只读、只统计；凭据工作区单独计数不算泄露）
@@ -89,7 +88,7 @@ scripts/
   biz.sh                业务自动化调度 wrapper
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
 dsh/                    容器内远景：镜像 + 主进程监督 + 内存自限 + Chromium 治理（配 dsh/README.md）
-docs/                   十篇设计文档（迁移审计报告含环境细节，不随仓库公开）
+docs/                   九篇设计文档（迁移审计报告含环境细节，不随仓库公开）
 RESTORE.md              恢复手册：从零到可用
 deploy/                 容器编排：docker-compose.example.yml + 为什么"全目录挂载"能救卡死
 configs/                示例配置（值全部是占位符）
@@ -110,7 +109,6 @@ configs/                示例配置（值全部是占位符）
 | [docs/detectors.md](docs/detectors.md) | 70 项判定项逐条讲：查什么、判据怎么写、为什么加 |
 | [docs/incidents.md](docs/incidents.md) | 六次事故复盘：一次 9 小时静默停摆、12 GB core、脱敏备份成了明文避难所 |
 | [docs/desktop.md](docs/desktop.md) | Web 桌面暴露：TLS 端口、basic auth、WebSocket 超时、临时链接风险 |
-| [docs/gui-remote.md](docs/gui-remote.md) | 容器内 GUI → 浏览器：Xvfb / x11vnc / noVNC / WebSocket / 隧道 |
 
 ---
 
