@@ -59,6 +59,7 @@ scripts/
   ensure-host-cron.sh   重建宿主 /etc/cron.d，让 cron 在容器重建后仍在
   devtop-keepalive.sh   内环保活：补二进制、补配置、拉起隧道
   cpolar-up.sh / frpc-up.sh / cpolar-ssh-up.sh  三路隧道拉起
+  cpolar-backup-on.sh / cpolar-backup-off.sh   备用隧道开关（主隧道坏了才开，避免并发被掐）
   sb-tunnel-clear.sh    清理僵死的隧道会话
   selfkeep/             登录态续期与 token 滚动
   healthcheck.sh        巡检：容器 / 隧道 / 磁盘 / 内存 / 完整性 / 凭据
@@ -66,6 +67,10 @@ scripts/
   host-watchdog.sh      宿主侧看门狗
   backup/kj-backup.sh   每日全量（tgz + sha256 + .done）
   backup/kj-resume.sh   整点自愈：断点续传 / 残包重打
+  backup/kj-restore.sh  一条命令还原任意一天（本地/云端任选，只列完整的）
+  backup/kj-upload.sh   上传远端 + 逐份校验
+  devtop-apply.sh       容器重建后一键把 devtop 配置打回去
+  devtop-init-fix.sh    init 阶段重设凭据 + 恢复 crontab/sshd/nginx（每次启动都跑）
   manifest-check.sh     业务目录完整性基线（manifest-daily.sh 每周重建）
   verify-all.sh         129 行 / 27 项全量复验：把所有修复点重跑一遍
   hooks/                容器 init/profile 钩子（重建后自动恢复环境）
