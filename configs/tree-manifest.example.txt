@@ -1,0 +1,17 @@
+# 六目录第一层清单（tree:layout 的白名单基线）—— 这是示例，不是真实清单
+#
+# 格式：目录<TAB>条目（空格分隔，目录名带尾斜杠）
+# 用法：
+#   cp configs/tree-manifest.example.txt keep/tree-manifest.txt
+#   python3 scripts/tree-layout.py --update     # 以当前实际结构刷新基线
+#   python3 scripts/tree-layout.py              # 日常只比对：多报 EXTRA-，少报 MISSING-
+#
+# 设计取舍（见 docs/detectors.md）：
+#   只比第一层 / 只报不删 / *.bak-* 与临时文件不纳入比对
+
+apps	api/ web/ worker/ deploy/ node/
+data	mysql/ uploads/ images/ dumps/
+home	.cache/ .config/ .ssh/ .npm/ logs/
+bin	nginx dockerctl ffmpeg
+conf	certs/ app.env.example tunnel.toml
+keep	backup/ scripts/ logs/ crontabs/ healthcheck.sh README.md

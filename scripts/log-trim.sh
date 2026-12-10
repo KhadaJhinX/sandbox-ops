@@ -1,5 +1,5 @@
 #!/bin/bash
-# 日志体量兜底（老机 /etc/logrotate.d/{dsh-logs,ops-wechat-c2} 的等价物）
+# 日志体量兜底（无 logrotate 时的等价物：超阈值留尾）
 # 无 logrotate 包，改用"超阈值留尾"：单文件超阈值时保留最后 N 行。
 set -u
 B=${KJ_ROOT:-/workspace/KhadaJhin}
@@ -16,11 +16,6 @@ FILES=(
   "$B/apps/dsh/gate.log"
   "$B/apps/dsh/dsh-gate.log"
   "$B/apps/dsh/bootstrap-boot.log"
-  "$B/apps/wechat-c2/c2.out"
-  "$B/apps/wechat-c2/c2.log"
-  "$B/apps/wechat-c2/bridge.out"
-  "$B/apps/wechat-c2/autopull.log"
-  "$B/apps/wechat-c2/autopull3.out"
 )
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || continue

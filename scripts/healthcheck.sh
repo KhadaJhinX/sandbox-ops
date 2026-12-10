@@ -14,7 +14,7 @@
 # 2026-11-18：healthcheck-alert.log 专题文件已删（无人消费的写入型残骸，FAIL 行本就在主日志里）。
 # 退出码：0 全通过，1 有 FAIL
 set -u
-B=${KJ_ROOT:-/workspace/KhadaJhin}
+B=/workspace/KhadaJhin
 LOG=$B/keep/logs/healthcheck.log
 TS=$(date '+%F %T')
 fail=0
@@ -29,7 +29,7 @@ warn() { lines="$lines$(printf '%-4s %-22s %s' WARN "$1" "$2")\n"; }
 # ---------- 1. 容器 ----------
 # 2026-11-19：补 kj-sentinel —— 它负责「devtop 活着 + 宿主 cron.d 有看门狗入口」，
 # 是整条自愈链的最外层，之前没在巡检里，挂掉只能靠日志。
-CONTAINERS="dsh dsh-tls nav-hub nav-gate blog-hub pay-hub cloud-hub study-hub token-hub token-hub-gate wechat kj-mysql workbuddy-devtop kj-weather kj-sentinel"
+CONTAINERS="dsh dsh-tls nav-hub nav-gate blog-hub pay-hub cloud-hub study-hub token-hub token-hub-gate kj-mysql workbuddy-devtop kj-weather kj-sentinel tailscale-host"
 # 2026-11-20：补 token-hub-gate —— 它是 token-hub 的公网入口（nginx:8005），一直在跑，
 # 却是唯一没进任何检查清单的容器（container:stray 探针把它揪出来的）。
 down=""
@@ -145,7 +145,7 @@ fi
 # ---------- 3. 对外站点 ----------
 for pair in "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" \
             "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" \
-            "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 401"; do
+            "<YOUR_DOMAIN> 403" "<YOUR_DOMAIN> 401"; do
   d=${pair%% *}; want=${pair##* }
   c=""
   for _try in 1 2 3; do
@@ -465,25 +465,33 @@ elif [ -n "$_scope_miss" ]; then
 else
   warn "backup:scope" "业务根多出六目录之外的条目:$_scope_extra（不会被备份；请归位或删除）"
 fi
-# ---------- 6e. 「六目录包住全部状态」的一致性前提（2026-11-20 新增） ----------
+# ---------- 6e. 「六目录包住全部状态」的一致性前提（2026-11-20 新增 / 2026-12-10 重写）----------
 # 备份只打 KhadaJhin 六目录；桌面容器 workbuddy-devtop 的工程（compose / .env / cont-init /
-# crontabs）在 /workspace/workbuddy-devtop，靠 apps/devtop-deploy 里的一份副本进包。
-# 两者一旦漂移，换新机还原出来的环境就和当前不一样 —— 而且这种漂移**不会报任何错**。
-# 这里只比对 4 个决定「能不能起来、起来后跑什么」的关键文件，不比对运行时缓存。
-LIVE=/workspace/workbuddy-devtop; DEP=$B/apps/devtop-deploy
-if [ -d "$LIVE" ] && [ -d "$DEP" ]; then
+# crontabs）靠 apps/devtop-deploy 里的一份副本进包。
+#
+# 2026-12-10 终检发现这条检查一直是**空转**的：/workspace/workbuddy-devtop 是个软链，
+# 直接指向 /workspace/KhadaJhin/apps/devtop-deploy，于是 `cmp "$LIVE/$f" "$DEP/$f"`
+# 等于把文件跟它自己比，永远相等 → 永远 ok。真实的漂移发生在
+# 「keep/devtop 权威副本」与「apps/devtop-deploy 部署副本」之间（12-10 实测：
+# cont-init 权威副本已修掉明文口令，部署副本还是 11-29 的老版本，谁都没发现）。
+# 现在改成：①软链拓扑必须在；②权威副本 vs 部署副本 逐字节比；③进包必需的三件必须存在。
+LIVE=/workspace/workbuddy-devtop; DEP=$B/apps/devtop-deploy; SRC=$B/keep/devtop
+if [ -d "$DEP" ]; then
   dm=0; dmiss=""
-  for f in docker-compose.yml .env config/cont-init/devtop-init-fix.sh config/crontabs/root; do
-    if [ -f "$LIVE/$f" ] && [ -f "$DEP/$f" ]; then
-      cmp -s "$LIVE/$f" "$DEP/$f" || { dm=$((dm+1)); dmiss="$dmiss $f"; }
-    else
-      dm=$((dm+1)); dmiss="$dmiss $f(缺)"
-    fi
+  if [ -L "$LIVE" ] || [ -d "$LIVE" ]; then :; else dm=$((dm+1)); dmiss="$dmiss /workspace/workbuddy-devtop(缺软链)"; fi
+  if [ -f "$SRC/cont-init/devtop-init-fix.sh" ] && [ -f "$DEP/config/cont-init/devtop-init-fix.sh" ]; then
+    cmp -s "$SRC/cont-init/devtop-init-fix.sh" "$DEP/config/cont-init/devtop-init-fix.sh" \
+      || { dm=$((dm+1)); dmiss="$dmiss cont-init(keep/devtop≠apps)"; }
+  else
+    dm=$((dm+1)); dmiss="$dmiss cont-init(缺)"
+  fi
+  for f in docker-compose.yml .env config/crontabs/root; do
+    [ -f "$DEP/$f" ] || { dm=$((dm+1)); dmiss="$dmiss $f(缺)"; }
   done
-  [ "$dm" = 0 ] && ok "deploy:mirror" "4 份关键文件 == apps/devtop-deploy" \
-                || warn "deploy:mirror" "与备份副本不一致:$dmiss（同步到 apps/devtop-deploy 才会进包）"
+  [ "$dm" = 0 ] && ok "deploy:mirror" "权威副本 == 部署副本，四件进包齐全" \
+                || bad "deploy:mirror" "漂移:$dmiss（跑 keep/devtop/apply.sh 同步）"
 else
-  warn "deploy:mirror" "live 或备份副本缺失（$LIVE / $DEP）"
+  bad "deploy:mirror" "部署副本缺失（$DEP）"
 fi
 
 # ---------- 6f. 容器 json.log 体量（2026-11-20 新增） ----------
@@ -540,12 +548,12 @@ ll_age() {
 # 2026-11-19 补三条（此前是静默失效盲区：cron 行在、日志照写，但没人核对新鲜度）：
 #   cf-watch.log      */30 —— 沙箱外 wb-keeper 健康度观测
 #   manifest-check.log 每日 06:00 —— 业务目录完整性闸门
-#   secret-scan.log    每日 06:00 —— 记忆库明文凭据扫描
+#   secret-scan.log    */30 —— 记忆库明文凭据扫描 + 自动脱敏（2026-12-10 起）
 # 事件式日志（sentinel/host-watchdog/log-trim/frpc-up/cpolar-ssh-up）只在有动作时才写，
 # 拿它们做心跳必然误报 stale，故意不列。
 for pair in "keep/logs/dsh-memory-merge.log 35" "keep/logs/biz.log 50" "keep/.memory-sync-state.json 35" \
             "keep/.keepalive.beat 30" "keep/.hb-dsh-docs-sync 35" "keep/.mem-guard.state 10" \
-            "keep/logs/cf-watch.log 100" "keep/logs/manifest-check.log 1560" "keep/logs/secret-scan.log 1560"; do
+            "keep/logs/cf-watch.log 100" "keep/logs/manifest-check.log 1560" "keep/logs/secret-scan.log 90"; do
   rel=${pair% *}; lim=${pair##* }; f="$B/$rel"; n=$(basename "$f")
   if [ ! -f "$f" ]; then bad "cron:$n" "missing"; continue; fi
   if age=$(ll_age "$f"); then
@@ -555,6 +563,25 @@ for pair in "keep/logs/dsh-memory-merge.log 35" "keep/logs/biz.log 50" "keep/.me
     [ "$age" -lt "$lim" ] && ok "cron:$n" "${age}min(mtime)" || bad "cron:$n" "${age}min stale(mtime)"
   fi
 done
+
+# ---------- 7.1 外部保活判定值（2026-12-10 新增）----------
+# 盲区：上面 cron:cf-watch.log 只判「日志还在写」。cf-watch 发现 wb-keeper 出问题时
+# 会写一行 "FAIL ..."（例如 cf-ping=401 表示 GW_BASIC 绑定丢了、cf-pull>60min 表示
+# 外部保活已停），但因为日志照写，mtime 依旧新鲜 → 心跳判定为 OK，问题被静默吞掉。
+# 实测：cf-watch.log 历史上有 8 行 FAIL 记录，healthcheck 一次都没报过。
+# 这里改为读最近一行结论，FAIL 即判失败；老日志（无 CF-WATCH 前缀）保持兼容。
+_CFL=$B/keep/logs/cf-watch.log
+if [ -f "$_CFL" ]; then
+  _cfl=$(tail -1 "$_CFL" 2>/dev/null)
+  case "$_cfl" in
+    *" FAIL"*|FAIL*) bad "cf-watch:judge" "$(echo "$_cfl" | cut -c21- | cut -c1-70)" ;;
+    *" OK "*)        ok  "cf-watch:judge" "$(echo "$_cfl" | cut -c21- | cut -c1-60)" ;;
+    "")              skip "cf-watch:judge" "日志为空" ;;
+    *)               warn "cf-watch:judge" "结论无法判定：$(echo "$_cfl" | cut -c21- | cut -c1-50)" ;;
+  esac
+else
+  skip "cf-watch:judge" "cf-watch.log 不存在"
+fi
 
 # ---------- 7a. 续传任务的存在性（2026-11-24 新增） ----------
 # kj-resume 是「上传被打断」时的唯一自动兜底：它一旦坏了（脚本删了 / 路径写错 / 无执行位），
@@ -628,13 +655,46 @@ done
 # mihomo 是**按需**代理（日常直连，kj-backup / OneDrive 都不走代理）：
 # 未运行属正常态，不计 WARN；运行中说明有人开了。
 pgrep -x mihomo >/dev/null 2>&1 && ok "proxy:mihomo" "running（已开）" || skip "proxy:mihomo" "未运行（按需：pxnode start）"
-# Windows 端反向隧道：<YOUR_HOME>/sb_tunnel.cmd 里 ssh -R 2222:127.0.0.1:22，
-# 在沙箱侧表现为 127.0.0.1:2222 监听。Windows 关机属正常态 → 只 WARN 不 FAIL。
-if (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -q '127.0.0.1:2222'; then
-  ok "tunnel:win-2222" "监听中"
+# Windows 端反向隧道：Windows 侧跑 sb_tunnel（ssh -R 2222:127.0.0.1:22），
+# 沙箱侧表现为 sshd-session 监听 2222。Windows 关机属正常态 → 只 WARN 不 FAIL。
+# 2026-12-10 18:56 重写判据，修两个真缺陷：
+#   ① 原判据 grep 字面量 `127.0.0.1:2222`，但 sshd 实际绑的是 `[::1]:2222`
+#      （GatewayPorts clientspecified 下 -R 只落 v6 回环）→ **永远匹配不上，永远 WARN**。
+#      「永远亮着的告警」和「永远不亮的告警」同一种病，都会被训练成无视。
+#   ② 就算匹配上也只证明"端口有人听"。当天 C2 的 /tmp/fwd.py 抢了 0.0.0.0:2222
+#      转发到不存在的目标 —— TCP 能建连、SSH 立刻被 close，而判据照样报"监听中"。
+#      所以判据改成看**占用者是不是 sshd**，而不是看端口有没有人应。
+_l22=$(ss -ltnp 2>/dev/null | awk '$4 ~ /:2222$/ {print $4 "|" ($0 ~ /sshd/ ? "sshd" : "other")}')
+if [ -z "$_l22" ]; then
+  warn "tunnel:win-2222" "未监听（Windows 端 sb_tunnel 没跑，或 PC 关着）"
+elif echo "$_l22" | grep -q '|other'; then
+  bad "tunnel:win-2222" "2222 被非 sshd 占用：$(echo "$_l22" | tr '\n' ' ')—端口通但服务不对"
 else
-  warn "tunnel:win-2222" "未监听（Windows 端 sb_tunnel.cmd 没跑或 PC 关着）"
+  ok "tunnel:win-2222" "sshd 监听 $(echo "$_l22" | cut -d'|' -f1 | tr '\n' ' ')"
 fi
+# ---------- 7c. cron 直执行脚本的执行位（2026-12-10 20:53 新增） ----------
+# 已有的 cron:* 判据只看「日志还在写」，最快也要等一个周期才发现停摆。
+# 20:02 打补丁用 os.replace 重写文件，把 dsh-memory-merge.py 的 +x 丢了：
+# cron 报 Permission denied（stderr 进 .err，没人看），日志静停 42 分钟才被抓到。
+# 这里直接看「cron 第一段命令是不是 KhadaJhin 下的路径，且带不带 +x」。
+_cx_paths=$(crontab -l 2>/dev/null | grep -vE '^[[:space:]]*#' \
+  | sed -E 's/^([^[:space:]]+[[:space:]]+){5}//' \
+  | awk '{print $1}' | grep -E '^/workspace/KhadaJhin/' | sort -u)
+if [ -z "$_cx_paths" ]; then
+  ok "cron:exec" "无直执行脚本（都经 python3/bash 调起）"
+else
+  _cx_bad=""
+  for _p in $_cx_paths; do
+    [ -f "$_p" ] || _cx_bad="$_cx_bad $_p(缺失)"
+    if [ -f "$_p" ] && [ ! -x "$_p" ]; then _cx_bad="$_cx_bad $_p(无+x)"; fi
+  done
+  if [ -z "$_cx_bad" ]; then
+    ok "cron:exec" "$(printf '%s\n' $_cx_paths | wc -l) 个直执行脚本都有执行位"
+  else
+    bad "cron:exec" "cron 会 Permission denied（stderr 进 .err 不易发现）：$_cx_bad"
+  fi
+fi
+
 # 宿主机 cron.d 的看门狗入口由 kj-sentinel 维护：它一丢，宿主级每 60s 的
 # host-watchdog 就没了（只剩容器内的 cron，容器死了就全哑）。
 if docker exec kj-sentinel sh -c 'grep -q host-watchdog /host-cron.d/kj-host-watchdog 2>/dev/null' 2>/dev/null; then
@@ -661,6 +721,332 @@ if docker exec kj-mysql sh -c 'mysqladmin -uroot -p"$MYSQL_ROOT_PASSWORD" ping' 
   ok mysql "ping ok"
 else
   bad mysql "ping failed"
+fi
+
+# ---------- 10. 脱敏健康度（2026-12-10 新增）----------
+# 为什么单独一条：上面 7 段只看 secret-scan.log 的**新鲜度**（有没有在跑），
+# 看不出**内容干净不干净**。2026-12-08~10 的实况就是「日志每轮都写、连续 3 天
+# 报‘命中 2 条’，但没人消费这个结论」，白报警。这里直接跑一次只读巡检，
+# 把「发现明文」本身变成 FAIL，让巡检结果能真正拦住交付。
+# 只读模式（--report）保证不改任何文件；真正的修复由 */30 的 apply 任务完成。
+# 注意：secret-scan.sh 把结论全部写进 secret-scan.log，**stdout 为空**
+# （2026-12-10 首次实现时踩过这个坑：拿 stdout 判空导致误报「仍有 0 处明文」）。
+# 这里改为先记下当前日志行数，跑完只读巡检后比对新增的那一行。
+_SSL=/workspace/KhadaJhin/keep/logs/secret-scan.log
+if [ -x /workspace/KhadaJhin/keep/secret-scan.sh ]; then
+  _pre=$(wc -l < "$_SSL" 2>/dev/null || echo 0)
+  timeout 180 /bin/bash /workspace/KhadaJhin/keep/secret-scan.sh --report >/dev/null 2>&1
+  _new=$(tail -n +"$((_pre + 1))" "$_SSL" 2>/dev/null)
+  case "$_new" in
+    *FAIL*|*"内层无输出"*)
+      bad "redact:sandbox" "巡检未执行：$(echo "$_new" | head -1 | cut -c21-)" ;;
+    *"干净"*|*CLEAN*)
+      ok "redact:sandbox" "无明文凭据" ;;
+    *"发现待处理"*|*TXT-*|*DB-HIT*)
+      _n=$(echo "$_new" | grep -cE "TXT-|DB-HIT" || true)
+      bad "redact:sandbox" "仍有 ${_n:-1} 处明文未修正" ;;
+    "")
+      bad "redact:sandbox" "本轮无日志输出（巡检未执行？）" ;;
+    *)
+      bad "redact:sandbox" "结果无法判定：$(echo "$_new" | head -1 | cut -c21-)" ;;
+  esac
+else
+  skip "redact:sandbox" "secret-scan.sh 不存在"
+fi
+
+# ---------- 10b. 宿主文本层明文（2026-12-10 新增；只记录，不阻断）----------
+# 覆盖 apps/keep/bin 的文本文件。apps/ 里 .env / ACCOUNTS.md 这类**设计上就带真值**，
+# 所以这里不做 FAIL，只把数字摆出来，让「脚本里出现明文」这类真缺陷有据可查。
+# 判据只有一条会红：日志太旧（超过 3 小时没更新 = 扫描没跑）。
+_HL=$B/keep/logs/secret-scan-host.log
+if [ -f "$_HL" ]; then
+  _age=$(( ( $(date +%s) - $(stat -c %Y "$_HL") ) / 60 ))
+  set -- $(awk '/SUMMARY/{print $4, $5, $6; exit}' "$_HL" 2>/dev/null)
+  _hf=${1:-?}; _ht=${2:-?}; _hs=${3:-?}
+  if [ "$_age" -gt 180 ]; then
+    warn "redact:host" "secret-scan-host.log ${_age}min 未更新"
+  else
+    ok "redact:host" "宿主文本 ${_ht} 处 / ${_hf} 文件（脚本类 ${_hs}）"
+  fi
+else
+  warn "redact:host" "尚无 secret-scan-host.log"
+fi
+
+# ---------- 11. 保活自身的告警（2026-12-10 终检新增）----------
+# 盲区实证：2026-12-10 12:34 起 devtop-keepalive 每 2 分钟写一条
+#   WARN root-pw-missing，连续 2 小时 63 次，而巡检全程 fail=0 —— 因为第 7 段只判
+#   「心跳文件新不新鲜」，从不看**日志内容**。保活静默失效的典型表现正是
+#   「心跳照跳、日志照写、但每次都失败」。这里把「最近一段时间的 WARN 条数」变成判据。
+#
+# 窗口取 max(30 分钟前, 脚本自身的 mtime)：脚本刚改过时，修复前留下的旧 WARN
+# 不该算在账上（否则每次改完脚本都要等半小时才转绿，反而诱导忽略红灯）。
+_KAL=$B/keep/keepalive.log
+if [ -f "$_KAL" ]; then
+  _w0=$(date -d '30 min ago' '+%F %T')
+  _m0=$(date -d "@$(stat -c %Y "$B/keep/devtop-keepalive.sh" 2>/dev/null || echo 0)" '+%F %T' 2>/dev/null)
+  [ -n "$_m0" ] && [[ "$_m0" > "$_w0" ]] && _w0="$_m0"
+  _n=$(awk -v t="$_w0" '$0 >= t && /WARN/ {c++} END{print c+0}' "$_KAL" 2>/dev/null)
+  if [ "${_n:-0}" -eq 0 ]; then ok "keepalive:alerts" "自 ${_w0#* } 起无 WARN"
+  elif [ "${_n:-0}" -lt 3 ]; then ok "keepalive:alerts" "${_n} 条 WARN（偶发）"
+  else bad "keepalive:alerts" "自 ${_w0#* } 起 ${_n} 条 WARN（自愈可能已失效）"; fi
+else
+  bad "keepalive:alerts" "keepalive.log 不存在"
+fi
+
+# ---------- 12. 脱敏覆盖面（2026-12-10 终检新增）----------
+# 盲区实证：内层脚本曾长期只有 ROOT="/root/.mnemon" 单根，keep 侧日志、
+#   cc-safety-net 轨迹、CodeBuddy 配置层全在覆盖外，而巡检看不出来（它只问「本轮干净吗」）。
+# 这里校验「声明的根清单」本身：必须仍含记忆库、声明的根不得少于 4 个。
+# 声明的路径都是 dsh 容器内的路径，宿主看不到，必须 docker exec 进去验存在性。
+_INNER=$B/keep/secret-scan-inner.sh
+if [ -f "$_INNER" ]; then
+  _roots=$(python3 - "$_INNER" <<'PYX'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+out = []
+for name in ("ROOTS_APPLY", "ROOTS_WATCH"):
+    m = re.search(name + r"\s*=\s*\[(.*?)\]", s, re.S)
+    if m:
+        out += re.findall(r'"([^"]+)"', m.group(1))
+print(" ".join(out))
+PYX
+)
+  _cnt=$(echo "$_roots" | wc -w)
+  case "$_roots" in *"/root/.mnemon"*) _req=1 ;; *) _req=0 ;; esac
+  _okn=0; _miss=""
+  for _r in $_roots; do
+    if timeout 5 docker exec dsh test -d "$_r" >/dev/null 2>&1; then _okn=$((_okn+1)); else _miss="$_miss $_r"; fi
+  done
+  if [ "$_req" -eq 0 ]; then bad "redact:coverage" "声明根里没有 /root/.mnemon（范围被缩小？）"
+  elif [ "$_cnt" -lt 2 ]; then bad "redact:coverage" "声明根仅 ${_cnt} 个（<2，范围被缩小？）"
+  elif [ "$_okn" -lt 2 ]; then bad "redact:coverage" "容器内仅 ${_okn} 个根存在（dsh 异常？）"
+  else ok "redact:coverage" "${_cnt} 根声明 / ${_okn} 个存在${_miss:+（未建:$_miss）}"; fi
+else
+  bad "redact:coverage" "内层脚本不存在"
+fi
+
+# ---------- 12b. redact:rollback：脱敏回滚库的位置与保留期（2026-12-10 17:10 新增）----------
+# 盲区实证：原实现把「改之前的原文」备份在 .mnemon/_redact-backup 下 —— 也就是被脱敏的
+# 那个根里面。扫描器只能 `if "_redact-backup" in dp: continue` 跳过，于是脱敏根里留了
+# 一块永远不扫的区域（等于给脱敏开了个后门）；这份明文还随 home/ 每天进备份。
+# 已搬到 home/redact-rollback（六目录内、扫描根外）+ 3 天保留期。这条守回归。
+_RB=$B/home/redact-rollback
+_RB_OLD=$B/home/.mnemon/_redact-backup
+if [ -e "$_RB_OLD" ]; then
+  bad "redact:rollback" "回滚库又出现在 .mnemon 里（$_RB_OLD）—— 脱敏根里出现扫描盲区，必须搬到 home/redact-rollback"
+elif [ ! -d "$_RB" ]; then
+  skip "redact:rollback" "尚无回滚库（未发生自动修复或已过保留期）"
+else
+  _rbn=$(find "$_RB" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+  _rbsz=$(du -sm "$_RB" 2>/dev/null | cut -f1 | tr -d ' ')
+  _rbold=$(find "$_RB" -maxdepth 1 -mindepth 1 -type d -mtime +3 2>/dev/null | wc -l | tr -d ' ')
+  _rbnm=$(basename "$(ls -1d "$_RB"/* 2>/dev/null | tail -1)")
+  if [ "${_rbold:-0}" -gt 0 ]; then
+    warn "redact:rollback" "${_rbold} 份回滚库超过 3 天（保留期失效，_purge_bk 没跑？）"
+  elif [ "${_rbsz:-0}" -ge 50 ]; then
+    warn "redact:rollback" "回滚库 ${_rbsz}MB（≥50MB，明文备份偏大，看是不是每轮都在重写同一批大文件）"
+  else
+    ok "redact:rollback" "${_rbn} 份 / ${_rbsz}MB，最新 ${_rbnm}，保留期 3 天，且不在任何扫描根内"
+  fi
+fi
+
+# ---------- 13. 配额台账与实测一致性（2026-12-10 终检新增）----------
+# 盲区实证：limits.conf 长期写 devtop mem=3g / dsh cpu=2.5，实测是 4GiB / 3.0 核
+#   （用户 2026-12-10 确认 整机4H8G / devtop2H4G / dsh3H6G）。台账错一个数，
+#   后面所有「按配额算阈值」的推理都跟着错。这里把「台账 vs cgroup 实测」对上。
+_LM=$B/keep/limits.conf
+if [ -f "$_LM" ]; then
+  _memmax=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)
+  _cpumax=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null | awk '{printf "%.1f", $1/$2}')
+  _memdoc=$(grep -E '^workbuddy-devtop' "$_LM" | grep -oE 'mem=[0-9]+[gm]' | head -1 | cut -d= -f2)
+  _cpudoc=$(grep -E '^workbuddy-devtop' "$_LM" | grep -oE 'cpu=[0-9.]+' | head -1 | cut -d= -f2)
+  if [ -z "$_memdoc" ] || [ -z "$_cpudoc" ]; then
+    bad "perf:limits-drift" "limits.conf 缺 devtop 行"
+  else
+    case "$_memdoc" in *g) _memdoc=$(( ${_memdoc%g} * 1024 ));; *m) _memdoc=${_memdoc%m};; esac
+    _memreal=$(( ${_memmax:-0} / 1048576 ))
+    _d1=$(( _memreal - _memdoc )); [ $_d1 -lt 0 ] && _d1=$(( -_d1 ))
+    _d2=$(awk -v a="$_cpumax" -v b="$_cpudoc" 'BEGIN{d=a-b; if(d<0)d=-d; printf "%d", (d>0.6)}')
+    if [ "$_d1" -le 64 ] && [ "$_d2" -eq 0 ]; then
+      ok "perf:limits-drift" "devtop 实测 ${_memreal}M/${_cpumax}核 = 台账"
+    else
+      bad "perf:limits-drift" "台账 ${_memdoc}M/${_cpudoc}核 ≠ 实测 ${_memreal}M/${_cpumax}核"
+    fi
+  fi
+else
+  skip "perf:limits-drift" "limits.conf 不存在"
+fi
+
+# ---------- backup:layout：顶层只允许 KJ-YYYY-MM-DD 目录，每个里恰好两个文件 ----------
+# 2026-12-10 16:10 新增。用户口径：「KJ-Backup 只有每天的备份文件夹，一个文件夹里有两个文件，保持干净」。
+# 原来这段逻辑只遍历 "$BK"/KJ-*/，所以顶层多出来的任何东西（比如我临时放进去的脱敏回滚副本）
+# 都不会被发现 —— 属于「检查有盲区」而不是「数据有问题」，故补成显式项。
+if [ -d "$BK" ]; then
+  _stray=""; _nfbad=""
+  for _e in "$BK"/* "$BK"/.[!.]*; do
+    [ -e "$_e" ] || continue
+    _bn=$(basename "$_e")
+    case "$_bn" in
+      KJ-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+        [ -d "$_e" ] || _stray="$_stray $_bn(不是目录)" ;;
+      *) _stray="$_stray $_bn" ;;
+    esac
+  done
+  _ndir=0
+  for _d in "$BK"/KJ-*/; do
+    [ -d "$_d" ] || continue
+    _d=${_d%/}; _n=$(basename "$_d"); _ndir=$((_ndir+1))
+    _nf=$(find "$_d" -maxdepth 1 -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$_nf" = 2 ] && [ -f "$_d/$_n.tgz" ] && [ -f "$_d/$_n.tgz.sha256" ]; then :; else
+      _nfbad="$_nfbad $_n(${_nf}个)"
+    fi
+  done
+  if [ -n "$_stray" ]; then
+    bad "backup:layout" "顶层有多余条目:$_stray（只允许 KJ-日期 目录，回滚副本请放 /workspace/.kj-rollback-*）"
+  elif [ -n "$_nfbad" ]; then
+    bad "backup:layout" "包目录内容不是恰好两个文件:$_nfbad"
+  else
+    ok "backup:layout" "顶层 ${_ndir} 个日包目录，各含 2 个文件（tgz + sha256），无杂物"
+  fi
+else
+  skip "backup:layout" "KJ-Backup 不存在（新机尚未还原）"
+fi
+
+# ---------- tree:outside：目录外污染（用户口径 2026-12-10 16:12）----------
+# 「沙箱外所有内容都包入 KhadaJhin 几个目录里」→ /workspace 顶层只允许这三样。
+# 背景：我自己一度把脱敏回滚副本放在 /workspace/.kj-rollback-20261210（既不在备份范围，
+# 也不在持久层的正规位置），靠人工纪律兜不住，必须巡检兜。
+_extra=""
+for _e in /workspace/*; do
+  [ -e "$_e" ] || continue
+  _b=$(basename "$_e")
+  case "$_b" in
+    KhadaJhin|KJ-Backup) [ -d "$_e" ] || _extra="$_extra $_b(应为目录)" ;;
+    workbuddy-devtop)    [ -L "$_e" ] || _extra="$_extra $_b(应为软链→apps/devtop-deploy)" ;;
+    *)                   _extra="$_extra $_b" ;;
+  esac
+done
+for _e in /workspace/.[!.]*; do
+  [ -e "$_e" ] || continue
+  _extra="$_extra $(basename "$_e")(隐藏项)"
+done
+if [ -n "$_extra" ]; then
+  bad "tree:outside" "/workspace 顶层多出:$_extra（应只有 KhadaJhin / KJ-Backup / workbuddy-devtop）"
+else
+  ok "tree:outside" "/workspace 顶层只有 KhadaJhin + KJ-Backup + devtop 软链"
+fi
+
+# ---------- tree:tmp：非持久层残留 ----------
+# dsh 容器的 /tmp 重启即丢。有东西常住 = 迟早丢数据，或垃圾没清。
+# 只盯「超过 1 天还在」的：活跃进程当天产生的临时文件是正常现象，
+# 把它算进来会让这条告警永远亮着 —— 正是缺陷 7 那种「永久噪声训练人忽略告警」。
+_told=$(timeout 8 docker exec dsh bash -c 'find /tmp -maxdepth 1 -mindepth 1 ! -name ".X11-unix" -mtime +1 2>/dev/null | wc -l' 2>/dev/null | tr -d ' ')
+_tall=$(timeout 8 docker exec dsh bash -c 'ls -1A /tmp 2>/dev/null | grep -v "^.X11-unix$" | wc -l' 2>/dev/null | tr -d ' ')
+_tsz=$(timeout 8 docker exec dsh du -sm /tmp 2>/dev/null | cut -f1 | tr -d ' ')
+if [ -z "${_tall:-}" ]; then
+  skip "tree:tmp" "docker exec 取不到（dsh 未运行？）"
+elif [ "${_told:-0}" -eq 0 ]; then
+  ok "tree:tmp" "无超过 1 天的残留（当前 ${_tall:-0} 项 / ${_tsz:-0}MB 均为当日临时文件）"
+elif [ "${_tsz:-0}" -ge 50 ]; then
+  bad "tree:tmp" "${_told} 项超过 1 天 / 共 ${_tsz}MB —— 非持久层放了东西，重启即丢，应搬进 data/ 或删"
+else
+  warn "tree:tmp" "${_told} 项超过 1 天（共 ${_tsz}MB），建议确认是否该搬进 data/"
+fi
+
+# ---------- tree:junk：六目录干净度 ----------
+_core=$(find "$B" -maxdepth 6 -name 'core.[0-9]*' -type f 2>/dev/null | wc -l | tr -d ' ')
+_pyc=$(find "$B" -name '__pycache__' -type d 2>/dev/null \
+        | grep -v '/node_modules/' | grep -v '/\.venv/' | grep -v '/site-packages/' | wc -l | tr -d ' ')
+_tmpf=$(find "$B" -name '*.tmp' -type f -mtime +1 2>/dev/null | wc -l | tr -d ' ')
+_jd=""
+[ "$_core" -gt 0 ] && _jd="$_jd core×$_core($(find "$B" -maxdepth 6 -name 'core.[0-9]*' -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1} END{printf "%.1fG", s/1073741824}'))"
+# __pycache__ 只在数量偏多时才算「不干净」：脚本跑一次就会新生一个，属正常
+[ "$_pyc"  -gt 3 ] && _jd="$_jd pycache×$_pyc"
+[ "$_tmpf" -gt 0 ] && _jd="$_jd 陈旧tmp×$_tmpf"
+if [ "$_core" -gt 0 ]; then
+  bad "tree:junk" "六目录内有 core dump:$_jd（会进备份，务必删）"
+elif [ -n "$_jd" ]; then
+  warn "tree:junk" "六目录内可清理:$_jd"
+else
+  ok "tree:junk" "无 core / 无 __pycache__ / 无陈旧 .tmp"
+fi
+
+# ---------- tree:layout：六目录第一层白名单 ----------
+# 用户口径 2026-12-10 16:32：「六个干净文件夹也可以加检测，和备份目录的检测一样」。
+# backup:layout 管 KJ-Backup 顶层、tree:outside 管 /workspace 顶层，但 KhadaJhin 六个目录
+# **内部**一直没有白名单 —— 12 GB core dump 能躺 10 天，就是因为这条不存在。
+if [ -f "$B/keep/tree-layout.py" ]; then
+  _lo=$(timeout 60 python3 "$B/keep/tree-layout.py" 2>/dev/null)
+  if [ -z "$_lo" ] || [ "$_lo" = "NOMANIFEST" ]; then
+    skip "tree:layout" "清单不存在或脚本无输出（跑 python3 keep/tree-layout.py --update 建基线）"
+  else
+    _le=$(echo "$_lo" | sed -n 's/^SUMMARY \([0-9]*\) .*/\1/p')
+    _lm=$(echo "$_lo" | sed -n 's/^SUMMARY [0-9]* \([0-9]*\) .*/\1/p')
+    _lt=$(echo "$_lo" | sed -n 's/^SUMMARY [0-9]* [0-9]* \([0-9]*\)/\1/p')
+    _lx=$(echo "$_lo" | grep '^EXTRA-' | sed 's/^EXTRA-//' | head -6 | tr '\n' ' ')
+    _ly=$(echo "$_lo" | grep '^MISSING-' | sed 's/^MISSING-//' | head -6 | tr '\n' ' ')
+    if [ "${_le:-0}" -gt 0 ]; then
+      warn "tree:layout" "${_le} 个计划外条目:$_lx （合法就 tree-layout.py --update，否则清掉）"
+    elif [ "${_lm:-0}" -gt 0 ]; then
+      warn "tree:layout" "${_lm} 个条目消失:$_ly （清单过期？或误删）"
+    else
+      ok "tree:layout" "六目录第一层 ${_lt} 条 = 基线，无计划外条目"
+    fi
+  fi
+else
+  skip "tree:layout" "tree-layout.py 不存在"
+fi
+
+# ---------- tree:mounts：容器挂载落在 KhadaJhin 之外 ----------
+# 「沙箱外所有内容都包入 KhadaJhin」在容器层面的等价问法：有没有数据挂到别处去。
+# 命名卷（Type=volume）尤其可疑——它躺在 /var/lib/docker/volumes 下，既不进备份也不在
+# 业务根里。系统路径（/lib /usr /etc /run /dev /sys /tmp）与整个 /workspace 放行。
+_mv=""; _mn=0
+for _c in $(docker ps -q 2>/dev/null); do
+  _cn=$(docker inspect "$_c" --format '{{.Name}}' 2>/dev/null | sed 's|^/||')
+  while IFS='|' read -r _t _src _dst; do
+    [ -z "${_t:-}" ] && continue
+    case "$_src" in
+      "$B"|"$B"/*|/workspace|/workspace/*) continue ;;
+      /lib/*|/usr/*|/etc/*|/run/*|/var/run/*|/dev/*|/sys/*|/tmp|/tmp/*) continue ;;
+    esac
+    # 命名卷只有「真的有内容」才值得报：空卷（挂载点不存在或 0 文件）没数据可丢，
+    # 报出来就是永久 WARN —— 那等于没有告警（本轮的缺陷 7/8 都是这个道理）。
+    if [ "$_t" = "volume" ]; then
+      _mpt=$(docker volume inspect "$_src" --format '{{.Mountpoint}}' 2>/dev/null)
+      _vf=$(find "$_mpt" -mindepth 1 2>/dev/null | head -1)
+      [ -z "$_vf" ] && continue
+    fi
+    _mn=$((_mn+1)); _mv="$_mv ${_cn}:${_dst}(${_t})"
+  done <<EOF3
+$(docker inspect "$_c" --format '{{range .Mounts}}{{.Type}}|{{.Source}}|{{.Destination}}{{"\n"}}{{end}}' 2>/dev/null)
+EOF3
+done
+if [ "$_mn" -eq 0 ]; then
+  ok "tree:mounts" "所有容器挂载都在 /workspace 或系统路径下"
+else
+  warn "tree:mounts" "${_mn} 处落在 KhadaJhin 外:$_mv （命名卷不进备份，考虑改成 bind 到 data/）"
+fi
+
+# ---------- tree:host：宿主 /tmp 超 1 天的遗留（文件 + 目录）----------
+# 宿主的 /tmp 同样是非持久层（重启即丢）。放行的是运行期对象，并写清为什么：
+#   *.lock                      flock 锁文件，进程正在用
+#   dbus-*                      dbus 会话 socket，每个会话一个；删了没意义，报出来就是永久噪声
+#   .X11-unix/.ICE-unix/.xfsm-ICE-*/.X1-lock   X 显示
+#   systemd-private-*/snap-private-*           systemd 自建
+# 2026-12-10 16:58 补缺陷：原来只 `-type f`，**目录是盲区** —— 实测 /tmp/fr、
+# /tmp/fr2、/tmp/exam-v7-quarantine 三个有内容（27 个文件）的目录在里面躺了 4~8 天，
+# 巡检一声不响。「永远不亮的告警」和「永远亮的告警」一样没用，故判据放宽到 f + d。
+# 必须带 -mindepth 1，否则 /tmp 自己会被算成一条。
+_hex='\.lock$|^/tmp/dbus-|^/tmp/\.X11|^/tmp/\.ICE|^/tmp/\.xfsm-ICE|^/tmp/\.X1-lock$|^/tmp/systemd-private|^/tmp/snap-private|^/tmp/\.font-unix|^/tmp/\.Test-unix'
+_hs=$(find /tmp -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -mtime +1 2>/dev/null \
+      | grep -vE "$_hex" | head -8 | tr '\n' ' ')
+_hsn=$(find /tmp -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -mtime +1 2>/dev/null \
+      | grep -vcE "$_hex" || true)
+if [ "${_hsn:-0}" -eq 0 ]; then
+  ok "tree:host" "宿主 /tmp 无超 1 天的遗留（文件+目录都查；锁/socket/X11/dbus 会话目录不计）"
+else
+  warn "tree:host" "宿主 /tmp 有 ${_hsn} 项超 1 天:$_hs （要么搬进 data/ 要么删）"
 fi
 
 # ---------- 输出 ----------

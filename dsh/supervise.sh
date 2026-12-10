@@ -1,4 +1,5 @@
 #!/bin/bash
+# 域名走环境变量 KJ_DOMAIN（默认 example.com），脚本里不写真实域名
 # 单容器内跑 dsh-web(127.0.0.1:19000) + dsh-gate(0.0.0.0:18000)
 # 启动前先跑 bootstrap-env.sh 补齐系统环境（容器重建自 node:24-bookworm-slim 时会缺失）
 set -u
@@ -52,9 +53,9 @@ export NODE_OPTIONS="${NODE_OPTIONS_OVERRIDE:---max-old-space-size=3072}"
 #   实测重启后冷读完 32 个会话：内存 1.49G→1.27G，OOM 计数停在 22 未增。
 
 # purge 的插件路由有同源准入：Host 必须是回环/绑定地址/显式信任列表，否则一律 403
-# "cross-origin blocked"。云端经 https://dsh.kj38.xyz 访问，Host 是公网域名，
+# "cross-origin blocked"。云端经 https://${KJ_DOMAIN:-example.com} 访问，Host 是公网域名，
 # 不写进白名单的话 Purge 面板、技能管理这类插件页全都读不到状态。
-export PURGE_TRUSTED_HOSTS=dsh.kj38.xyz,127.0.0.1,localhost
+export PURGE_TRUSTED_HOSTS=${KJ_DOMAIN:-example.com},127.0.0.1,localhost
 NODE=/usr/local/bin/node
 WEB=/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js
 GATE=/opt/dsh/gate/server.mjs
@@ -113,7 +114,7 @@ while true; do
     bash /opt/dsh-keep/credentials-guard.sh
   fi
   NODE_OPTIONS="${NODE_OPTIONS_OVERRIDE:---max-old-space-size=3072}" "$NODE" "$WEB" web --host 127.0.0.1 --port 19000 \
-    --public-url https://dsh.kj38.xyz:5633 --no-open --trusted-host dsh.kj38.xyz \
+    --public-url https://${KJ_DOMAIN:-example.com}:5633 --no-open --trusted-host ${KJ_DOMAIN:-example.com} \
     >>/opt/dsh/dsh-web.log 2>&1 &
   W=$!
   # 未登录时 19000 回 401，用 -f 会判失败并白等 40 秒；端口一旦应答就算就绪

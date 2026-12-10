@@ -5,7 +5,7 @@
 #  - 进程身份用 CPOLAR_ROLE 环境变量标记（/proc/PID/environ），不靠 pgrep 猜、不按名字乱杀
 #  - 失败才重启，每条 120s 内最多一次；先杀本角色旧进程再起新的
 set -u
-B=${KJ_ROOT:-/workspace/KhadaJhin}
+B=/workspace/KhadaJhin
 K=$B/keep
 DATA=$B/data
 LOGS=$K/logs
@@ -53,6 +53,7 @@ guard(){
   if [ -f "$cfg" ] && $probe; then
     local pids; pids=$(role_pids "$name")
     if [ -n "$pids" ]; then echo "$(echo "$pids" | head -1)" > "$pidf"; fi
+    rm -f "$DATA/cpolar-$name.failcount"   # 2026-12-09：探针通了就清零连续失败计数
     return 0
   fi
   [ -f "$cfg" ] || { log "SKIP $name: cfg 缺失"; return 0; }
@@ -64,15 +65,30 @@ guard(){
   if [ $((now - last)) -lt 120 ]; then log "$name probe FAIL，${last} 刚重启过（<120s），本轮不动"; return 0; fi
   echo "$now" > "$stamp"
 
-  # 2026-11-24：主实例可能由宿主机用户自启（uid KhadaJhin），/proc/PID/environ 读不到，
-  #   此时若我们另起一份 → 两个实例抢同一子域/同一隧道 → 边缘 404。宁可不动。
-  local unread=""
-  for p in $(pgrep -x cpolar 2>/dev/null); do
-    [ -r "/proc/$p/environ" ] || unread="$unread $p"
+  # 2026-12-09 修正（单实例护栏 v2）：旧判据用 [ -r /proc/PID/environ ] 判断「外部实例」，
+  #   但 root 对该文件 -r 返回真、真去 read 却 Permission denied（用户命名空间），
+  #   于是外部实例（uid KhadaJhin 的孤儿 cpolar）永远识别不到 → 每轮探针失败就再起一份 →
+  #   新实例被服务端以「Remote Port已经被自己使用中」拒绝 → 反把老会话踢掉 → 探针再失败，循环恶化。
+  #   新判据：只要系统里存在「不属于本角色」的 cpolar 进程，就一律不重复起。
+  #   仅当连续 FAIL_CONSEC 轮（默认 3 轮≈6 分钟）都失败时才接管：杀外部实例，自己起一份。
+  local other="" pid
+  local mine; mine=" $(role_pids "$name" | tr "\n" " ") "
+  for pid in $(pgrep -x cpolar 2>/dev/null); do
+    case "$mine" in *" $pid "*) ;; *) other="$other $pid" ;; esac
   done
-  if [ -n "$unread" ]; then
-    log "$name probe FAIL，但有非本用户实例（$unread）在跑，不重复起以免抢注"
-    return 0
+  local fc="$DATA/cpolar-$name.failcount" fails=0
+  [ -f "$fc" ] && fails=$(cat "$fc" 2>/dev/null || echo 0)
+  case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
+  fails=$((fails + 1)); echo "$fails" > "$fc"
+  if [ -n "$other" ]; then
+    if [ "$fails" -lt "${FAIL_CONSEC:-3}" ]; then
+      log "$name probe FAIL（第 $fails 轮），外部实例（$other）在跑，不重复起以免抢注"
+      return 0
+    fi
+    log "$name 连续 $fails 轮探针失败，接管：终止外部实例（$other）"
+    for pid in $other; do kill "$pid" 2>/dev/null; done
+    sleep 3
+    for pid in $other; do kill -9 "$pid" 2>/dev/null; done
   fi
 
   # 杀本角色的全部旧进程（含 pidfile 记录但未打标记的历史进程只在 pidfile 里）

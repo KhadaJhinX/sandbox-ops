@@ -7,7 +7,7 @@ mkdir -p "$B/keep/logs" "$A/tls"
 say(){ echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 if [ ! -s "$A/tls/dsh.crt" ] || [ ! -s "$A/tls/dsh.key" ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -keyout "$A/tls/dsh.key" -out "$A/tls/dsh.crt" -subj "/CN=dsh.kj38.xyz" >/dev/null 2>&1 && say "cert created"
+    -keyout "$A/tls/dsh.key" -out "$A/tls/dsh.crt" -subj "/CN=${KJ_DOMAIN:-example.com}" >/dev/null 2>&1 && say "cert created"
 fi
 cat > "$B/conf/dsh.env" <<'ENVF'
 GATE_CERT=/opt/dsh/tls/dsh.crt
@@ -20,7 +20,7 @@ GATE_BRAND=/opt/dsh/gate/brand
 GATE_MODE_FILE=/opt/dsh/gate/mode
 GATE_PORT=8000
 GATE_BIND=0.0.0.0
-GATE_PUBLIC_HOST=dsh.kj38.xyz:5633
+GATE_PUBLIC_HOST=${KJ_DOMAIN:-example.com}:5633
 GATE_UP_HOST=127.0.0.1
 GATE_UP_PORT=19000
 ENVF
@@ -55,7 +55,7 @@ docker run -d --name dsh --restart unless-stopped --network ${KJ_NET:-kj_apps} \
   -v "$B/apps/opt-data":/opt/data:ro \
   -v /var/run/docker.sock:/var/run/docker.sock \
   --env-file "$B/conf/dsh.env" \
-  -e HOME=/root -e DSH_HOME=/opt/dsh/home -e DSHW_ADMIN_HOSTS=dsh.kj38.xyz \
+  -e HOME=/root -e DSH_HOME=/opt/dsh/home -e DSHW_ADMIN_HOSTS=${KJ_DOMAIN:-example.com} \
   -e NODE_OPTIONS=--max-old-space-size=3072 -e TZ=Asia/Shanghai \
   -e PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium-nosandbox \
   -e CHROME_PATH=/usr/local/bin/chromium-nosandbox \

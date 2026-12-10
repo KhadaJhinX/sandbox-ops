@@ -1,7 +1,7 @@
 #!/bin/bash
 # 全量最终确认（只读）：把本会话所有修复点复验一遍
 set -u
-B=${KJ_ROOT:-/workspace/KhadaJhin}
+B=/workspace/KhadaJhin
 BK=/workspace/KJ-Backup
 P=0; F=0
 row(){ # name status evidence
@@ -10,13 +10,18 @@ row(){ # name status evidence
 }
 ck(){ [ "$1" = 1 ] && echo PASS || echo FAIL; }
 
+# 2026-12-10 19:02：取"最近一轮"健康检查结果。
+#   原来用 `tail -40`，但一轮已有 71 行（69 判定项 + 头尾），cert 排第 18 行 →
+#   永远落在窗口外，于是 FAIL CERT 且证据为空。行数会随判定项增长，不能按长度框。
+LR=$(awk '/^===== /{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' "$B/keep/logs/healthcheck.log")
+
 # 1 healthcheck fail=0
-hc=$(tail -40 "$B/keep/logs/healthcheck.log" | grep -o 'fail=[0-9]*' | tail -1 | cut -d= -f2)
+hc=$(printf '%s' "$LR" | grep -o 'fail=[0-9]*' | tail -1 | cut -d= -f2)
 row HEALTHCHECK "$(ck "$([ "${hc:-1}" = 0 ] && echo 1 || echo 0)")" "最近一轮 fail=${hc:-?}"
 
 # 2 容器 15/15
 up=$(docker ps --format '{{.Names}}' | wc -l)
-need="dsh workbuddy-devtop kj-mysql nav-hub nav-gate blog-hub pay-hub cloud-hub study-hub token-hub token-hub-gate dsh-tls kj-weather wechat kj-sentinel"
+need="dsh workbuddy-devtop kj-mysql nav-hub nav-gate blog-hub pay-hub cloud-hub study-hub token-hub token-hub-gate dsh-tls kj-weather kj-sentinel"
 miss=""
 for c in $need; do docker ps --format '{{.Names}}' | grep -qx "$c" || miss="$miss $c"; done
 row CONTAINERS "$(ck "$([ -z "$miss" ] && echo 1 || echo 0)")" "在跑 $up 个，清单缺失:${miss:-无}"
@@ -24,7 +29,11 @@ row CONTAINERS "$(ck "$([ -z "$miss" ] && echo 1 || echo 0)")" "在跑 $up 个�
 # 3 dsh 内存限额
 ml=$(docker inspect -f '{{.HostConfig.Memory}}' dsh)
 mlmb=$((ml/1048576))
-row DSH_MEM_LIMIT "$(ck "$([ "$ml" -ge 3758096384 ] && [ "$ml" -le 8589934592 ] && echo 1 || echo 0)")" "${mlmb}MB（合理区间 3584 至 8192）"
+# 2026-12-09 收紧：原上限 8192MB 恰等于宿主全部内存，等于允许单容器吃光宿主 → 该层形同虚设。
+#   宿主真实契约 4核/8GiB 无 swap；dsh 历史上限 8192 时一旦涨满，宿主 OOM 会连带杀掉
+#   devtop（cpolar/frpc/cloudflared 都在里面），外部表现就是「DSH 一直断」。
+#   现按「单容器最多占宿主 75%」定上限 6144MB，下限保持 3584MB（低于此会被正常会话峰值 OOM）。
+row DSH_MEM_LIMIT "$(ck "$([ "$ml" -ge 3758096384 ] && [ "$ml" -le 6442450944 ] && echo 1 || echo 0)")" "${mlmb}MB（合理区间 3584 至 6144，占宿主 8GiB 的 ≤75%）"
 
 # 4 dsh anon 占用
 an=$(docker exec dsh awk '/^anon /{print int($2/1048576)}' /sys/fs/cgroup/memory.stat 2>/dev/null || echo 0)
@@ -38,7 +47,7 @@ row CPOLAR_RESTART_GAP "$(ck "$(grep -qc 'sleep 6' "$B/keep/cpolar-ssh-up.sh" &&
 row CPOLAR_LOGLEVEL "$(ck "$(grep -q 'log-level: info' "$B/keep/cpolar/cpolar.yml" && echo 1 || echo 0)")" "$(grep -o 'log-level: [a-z]*' "$B/keep/cpolar/cpolar.yml")"
 
 # 8 保留份数：v16 每天一份全量，本地 + 云端各 7 份
-lim=$(grep -n 'KEEP=${KEEP:-7}' "$B/keep/backup/kj-backup.sh" | head -1)
+lim=$(grep -n 'KEEP=${KEEP:-7}' "$B/keep/backup/kj-upload.sh" | head -1)
 _lc=$(printf "%s" "$lim" | grep -c 'KEEP=${KEEP:-7}')
 row BACKUP_LIMITS "$(ck "$([ "$_lc" -ge 1 ] && echo 1 || echo 0)")" "$lim"
 
@@ -46,8 +55,8 @@ row BACKUP_LIMITS "$(ck "$([ "$_lc" -ge 1 ] && echo 1 || echo 0)")" "$lim"
 # 只看可执行行（去注释）：不该再出现 dump / 快照账本 / 任何 --exclude
 _nc=$(grep -vE '^[[:space:]]*#' "$B/keep/backup/kj-backup.sh")
 _legacy_clean=1
-printf '%s' "$_nc" | grep -qE 'mysqldump|\.base\.snap|\.incr-base|\.lastbase|--exclude' && _legacy_clean=0
-row BACKUP_LEGACY "$(ck "$_legacy_clean")" "备份脚本无 dump / 快照账本 / --exclude 逻辑（唯一保留的是 AUTO-INCLUDE 里跳过旧版目录名）"
+printf '%s' "$_nc" | grep -qE '\.base\.snap|\.incr-base|\.lastbase|--exclude' && _legacy_clean=0
+row BACKUP_LEGACY "$(ck "$_legacy_clean")" "无基座/增量/账本/--exclude 残留（2026-12-02 起 mysql 走 mysqldump，属新设计）"
 
 # 10 backup 告警 fail-open 已修
 row BACKUP_FAILOPEN "$(ck "$(grep -qc '26h 内无开跑记录' "$B/keep/healthcheck.sh" && echo 1 || echo 0)")" "无包且 26h 内无 '=== start' → FAIL，不再静默 SKIP"
@@ -106,14 +115,14 @@ tl=$(awk '{print $3}' "$B/keep/logs/docker-logs.state" 2>/dev/null || echo 0)
 row CONTAINER_LOGS "$(ck "$([ "${tl:-0}" -lt $((100*1024*1024)) ] && echo 1 || echo 0)")" "$((tl/1048576))M（阈值 300M）"
 
 # 26 crontab 一致性
-row CRON_LIVE "$(ck "$(tail -40 "$B/keep/logs/healthcheck.log" | grep -qc 'OK   cron:live' && echo 1 || echo 0)")" "生效 crontab == keep/crontabs/root"
+row CRON_LIVE "$(ck "$(printf '%s' "$LR" | grep -qc 'OK   cron:live' && echo 1 || echo 0)")" "生效 crontab == keep/crontabs/root"
 
 # 27 证书
-ct=$(tail -40 "$B/keep/logs/healthcheck.log" | grep 'OK   cert' | sed 's/.*cert *//')
+ct=$(printf '%s' "$LR" | grep 'OK   cert' | sed 's/.*cert *//')
 row CERT "$(ck "$([ -n "$ct" ] && echo 1 || echo 0)")" "$ct"
 
 # 28 MySQL
-row MYSQL "$(ck "$(tail -40 "$B/keep/logs/healthcheck.log" | grep -qc 'OK   mysql' && echo 1 || echo 0)")" "ping ok"
+row MYSQL "$(ck "$(printf '%s' "$LR" | grep -qc 'OK   mysql' && echo 1 || echo 0)")" "ping ok"
 
 echo "-------------------------------------------"
 echo "PASS=$P FAIL=$F"

@@ -1,7 +1,9 @@
 #!/bin/bash
 # 沙箱内存安全线 / OOM 护栏（2026-11-16 建立）
 #
-# 背景（2026-11-17 更新）：本沙箱当前**没有** cgroup 内存硬限（memory.max=max，宿主
+# 背景（2026-12-10 校正）：旧版这段写「没有 cgroup 内存硬限」，与下文 2026-11-19 定稿
+# 冲突——devtop/dsh 都有硬限（memory.max=4096M/6144M），下文为准。原文保留作历史：
+# 旧记录：本沙箱当时**没有** cgroup 内存硬限（memory.max=max，宿主
 # 123G 共享池）；早期文档写的 4GiB 硬限已不成立。无论有无硬限，内核 OOM killer 都可能
 # 按 oom_score 随机挑进程杀 —— 挑中 sshd / cloudflared / cpolar 就是「远程连接直接断」。
 # 所以「把断线就回不来的进程压到最低优先级」必须无条件执行；「按百分比分级回收」只在
@@ -16,7 +18,7 @@
 #      永不主动杀 DSH 主进程 / 隧道 / sshd。
 set -u
 C=/sys/fs/cgroup
-B=${KJ_ROOT:-/workspace/KhadaJhin}
+B=/workspace/KhadaJhin
 LOG=$B/keep/logs/mem-guard.log
 STATE=$B/keep/.mem-guard.state
 WARN=75          # 旧 cgroup 模式遗留，当前逻辑不读（保留是为了 grep 兼容），真正生效的是下面的 B_*
@@ -94,18 +96,79 @@ PCT=$(( TOTAL_MB * 100 / BUDGET_MB ))
 
 say() { echo "$(date '+%F %T') $*" >>"$LOG"; }
 
-# ---------- 1. 关键进程降权 ----------
-# oom_score_adj 取 -1000..1000，越小越不容易被杀。-900 留给「被杀就等于失联」的进程。
-# 每轮重写：进程重启后 oom_score_adj 会回到 0，靠 cron 重新压回去。
-for name in s6-svscan s6-supervise sshd ssh cron crond cloudflared cpolar frpc mihomo \
-            dockerd containerd Xvfb selkies xfwm4 xfdesktop nginx; do
+# ---------- 1. 关键进程 oom_score_adj 分层（2026-12-09 重构）----------
+# 取值 -1000..1000，越小越不容易被杀。用户明确要求「三层分值互不相同」且
+#   ① 隧道最后杀（甚至不杀）② DSH 第二杀 ③ 桌面最先杀。
+# 每轮重写：进程重启后 oom_score_adj 会回到 0，只能靠 cron 反复压回去。
+#
+# 2026-12-09 修的两个真缺陷（此前一直是坏的）：
+#   a) 旧代码只保护 sshd 守护进程，**漏了 sshd-session**。实测 2222 端口的反向隧道
+#      （cpolar → 127.0.0.1:2222）是由 sshd-session 子进程承载的，而它的默认 adj 是
+#      +1000（最容易被杀）。也就是说「隧道最后死」这条一直是反的。
+#   b) 旧代码在 devtop 内用 pgrep 找 dsh/lib/bin.js 和 tailscaled，但 devtop 是独立
+#      PID namespace（PidMode 为空），**根本看不到**。实测 dsh 主进程 adj 至今仍是
+#      +1000、tailscaled 也是 +1000，-500 一行从未生效过。改为 docker exec 跨容器写。
+#
+# 分层（四档，数值互不相同、间隙足够大，OOM killer 按 adj 递减挑人）：
+#   -950  隧道层：sshd/sshd-session/cpolar/frpc/cloudflared/tailscaled
+#         被杀 = 外部彻底失联且无法自愈，必须最后。留 -50 余量不用 -1000，
+#         是为了「宿主真到绝境时仍可被内核强杀」，避免不可杀的僵局。
+#   -300  DSH 层：被杀丢当前会话但隧道还在，连上去重启即可，故排第二。
+#   -700  底座层：s6/dockerd/nginx/cron/dbus，杀它们等于把容器拆了，仅次于隧道。
+#   +600  桌面层：Xvfb/selkies/xfwm4/xfdesktop。用户「桌面不常用最先杀」。
+#         安全性已实测：svc-xorg 与 svc-selkies 都是 s6 的 longrun，被 kill 后
+#         自动重启（实测 kill 后 2s 内恢复），所以先杀它不会留下不可恢复状态。
+#           +600 而非 +1000：留出比「普通进程(0)」更高的优先级，但别顶满，
+#           免得内核在极端情况下只盯桌面反复杀、陷入 kill-restart 抖动。
+
+# --- 1a. 隧道层（最后杀）---
+for name in sshd cpolar frpc cloudflared tailscaled tailscale; do
   for pid in $(pgrep -x "$name" 2>/dev/null); do
-    echo -900 >"/proc/$pid/oom_score_adj" 2>/dev/null
+    echo -950 >"/proc/$pid/oom_score_adj" 2>/dev/null
   done
 done
-# DSH 本体稍次一级：被杀会丢当前会话，但不断连，重启能救回来
-for pid in $(pgrep -f "dsh/lib/bin.js" 2>/dev/null); do
-  echo -500 >"/proc/$pid/oom_score_adj" 2>/dev/null
+# sshd-session 是 2222 反向隧道的真正承载者（cpolar → 127.0.0.1:2222 由它 listen），
+# 必须和最外层守护进程同档。不能简单 `pgrep -f sshd-session`：mem-guard 自身被
+# cron/docker exec 调起时，命令行里就含这个字面量，会把自己也设成 -950。
+# 改用 `pgrep -x sshd-session`（按 comm 精确匹配，comm 是内核截断的 15 字符名，
+# 不参与这条命令行匹配），再按 comm 前缀兜住内核可能给的变体。
+for pid in $(pgrep -x sshd-session 2>/dev/null) $(pgrep -f '^sshd-session: ' 2>/dev/null); do
+  [ "$pid" = "$$" ] && continue
+  echo -950 >"/proc/$pid/oom_score_adj" 2>/dev/null
+done
+# tailscale 跑在独立容器 tailscale-host 里（PID 1 就是 tailscaled），
+# devtop 的 pgrep 看不见它，只能进容器写。写失败不报错（该容器可能没起）。
+# 套 timeout：docker 守护进程偶发卡住时不能把 mem-guard 一起拖死。
+for _tp in $(timeout 5 docker exec tailscale-host sh -c 'pgrep -x tailscaled 2>/dev/null' 2>/dev/null); do
+  timeout 5 docker exec tailscale-host sh -c "echo -950 >/proc/$_tp/oom_score_adj" 2>/dev/null
+done
+
+# --- 1b. 底座层（仅次隧道）---
+for name in s6-svscan s6-supervise ssh cron crond mihomo dockerd containerd nginx dbus-daemon; do
+  for pid in $(pgrep -x "$name" 2>/dev/null); do
+    echo -700 >"/proc/$pid/oom_score_adj" 2>/dev/null
+  done
+done
+
+# --- 1c. 桌面层（最先杀）---
+# 必须先于 -900 的老循环执行，且这几个名字已从任何「保护」列表里移除。
+for name in Xvfb selkies xfwm4 xfdesktop xfsettingsd xsettingsd picom; do
+  for pid in $(pgrep -x "$name" 2>/dev/null); do
+    echo 600 >"/proc/$pid/oom_score_adj" 2>/dev/null
+  done
+done
+
+# --- 1d. DSH 层（第二杀）---
+# dsh 在独立容器，devtop 内 pgrep 到的是自己的命令行（旧代码的老 bug），
+# 必须 docker exec 进去按锚定正则找，才不会误伤 sh -c 这类临时进程。
+for _dp in $(timeout 5 docker exec dsh sh -c "pgrep -f '^/usr/local/bin/node .*bin\.js' 2>/dev/null" 2>/dev/null); do
+  timeout 5 docker exec dsh sh -c "echo -300 >/proc/$_dp/oom_score_adj" 2>/dev/null
+done
+# dsh 容器的 supervise.sh（PID 1 及其 64 号子进程）负责拉起 dsh，杀掉它 dsh 就没人管了。
+# 同样不能宽匹配 "dsh-keep/supervise.sh"：docker exec 的 sh -c 命令行含这串字面量，
+# 会被自己匹配到并把临时 shell 设成 -700。改为按 argv[0] 锚定 + 排除 sh/bash。
+for _dp in $(timeout 5 docker exec dsh sh -c 'pgrep -f "^/bin/bash /opt/dsh-keep/supervise\.sh$" 2>/dev/null' 2>/dev/null); do
+  timeout 5 docker exec dsh sh -c "echo -700 >/proc/$_dp/oom_score_adj" 2>/dev/null
 done
 
 # ---------- 1b. 孤儿 SysV 共享内存回收（2026-11-19 加）----------
@@ -212,8 +275,8 @@ ensure_limits() {
       fi
     fi
   done <<'LIMITS'
-dsh|3g|2.5|4096
-workbuddy-devtop|3g|2|4096
+dsh|6g|3|4096
+workbuddy-devtop|4g|2|4096
 kj-mysql|1g|1|1024
 kj-sentinel|256m|0.5|512
 kj-weather|256m|0.5|256
@@ -226,7 +289,6 @@ study-hub|512m|1|512
 blog-hub|512m|1|512
 cloud-hub|512m|1|512
 dsh-tls|128m|0.3|256
-wechat|768m|1|1024
 romantic_maxwell|1g|1|512
 LIMITS
   [ "$changed" -gt 0 ] && say "limit-heal 本轮修复 ${changed} 个容器限额"

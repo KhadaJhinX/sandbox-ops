@@ -2,9 +2,9 @@
 # 宿主机看门狗：workbuddy-devtop 容器挂了/挂载源被沙箱休眠损坏时，自动修复并拉起
 # 由 /etc/cron.d/kj-host-watchdog 每分钟调用（不依赖任何容器，是最外层守门员）
 set -u
-D=${KJ_ROOT:-/workspace/KhadaJhin}/apps/devtop-deploy
-B=${KJ_ROOT:-/workspace/KhadaJhin}/keep/deploy-backup
-LOG=${KJ_ROOT:-/workspace/KhadaJhin}/keep/logs/host-watchdog.log
+D=/workspace/KhadaJhin/apps/devtop-deploy
+B=/workspace/KhadaJhin/keep/deploy-backup
+LOG=/workspace/KhadaJhin/keep/logs/host-watchdog.log
 log(){ echo "$(date '+%F %T') $*" >> "$LOG"; }
 
 # 1) 修复被损坏的挂载源（文件变目录 = 沙箱休眠损坏的标志）
@@ -38,9 +38,9 @@ if ! docker inspect -f '{{.State.Running}}' workbuddy-devtop 2>/dev/null | grep 
   if ! docker inspect -f '{{.State.Running}}' workbuddy-devtop 2>/dev/null | grep -q true; then
     docker rm -f workbuddy-devtop >/dev/null 2>&1
     if ! docker image inspect docker.cnb.cool/fuliai/devtop/base:1.8 >/dev/null 2>&1 \
-       && [ -f ${KJ_ROOT:-/workspace/KhadaJhin}/data/images/devtop-base-1.8.tar.gz ]; then
+       && [ -f /workspace/KhadaJhin/data/images/devtop-base-1.8.tar.gz ]; then
       log "image missing, loading devtop-base tar..."
-      gunzip -c ${KJ_ROOT:-/workspace/KhadaJhin}/data/images/devtop-base-1.8.tar.gz | docker load >/dev/null 2>&1
+      gunzip -c /workspace/KhadaJhin/data/images/devtop-base-1.8.tar.gz | docker load >/dev/null 2>&1
     fi
     log "recreating via compose"
     (cd "$D" && docker compose up -d) >> "$LOG" 2>&1
@@ -52,20 +52,20 @@ fi
 
 # 2.55) cpolar SSH 进机通道常驻（<YOUR_TUNNEL_HOST>:<YOUR_PORT> 是唯一进机通道；
 #       Windows 侧 -R 2222 反向隧道也靠它，断了三端记忆同步就全"本地离线"）
-[ -f ${KJ_ROOT:-/workspace/KhadaJhin}/keep/cpolar-ssh-up.sh ] && /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/cpolar-ssh-up.sh
+[ -f /workspace/KhadaJhin/keep/cpolar-ssh-up.sh ] && /bin/bash /workspace/KhadaJhin/keep/cpolar-ssh-up.sh
 
 # 2.6) （2026-11-16 已移除）原 cpolar 香港备用隧道 + dsh-http 桥容器
 #      cpolar 账号下只保留 SSH 进机通道那一条（2.55）；dsh 主入口走 frp（2.7）
 
 # 2.7) frp 隧道常驻（dsh 主入口，dsh 自己终止 TLS，无 nginx 层）
-[ -f ${KJ_ROOT:-/workspace/KhadaJhin}/keep/frpc-up.sh ] && /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/frpc-up.sh
+[ -f /workspace/KhadaJhin/keep/frpc-up.sh ] && /bin/bash /workspace/KhadaJhin/keep/frpc-up.sh
 
 # 2.8) 宿主散件镜像 → conf/host-extras（2026-11-19 用户要求：散在 KhadaJhin 外的
 #      自建脚本/配置也要进备份）。每小时一次，靠 mtime 闸门节流；每分钟被本脚本调用
 #      也不会真去复制。失败只记日志，绝不影响容器自愈主流程。
 sync_host_extras(){
-  local HE=${KJ_ROOT:-/workspace/KhadaJhin}/conf/host-extras
-  local GATE=${KJ_ROOT:-/workspace/KhadaJhin}/keep/logs/.host-extras.last
+  local HE=/workspace/KhadaJhin/conf/host-extras
+  local GATE=/workspace/KhadaJhin/keep/logs/.host-extras.last
   [ -f "$GATE" ] && [ $(( $(date +%s) - $(stat -c %Y "$GATE" 2>/dev/null || echo 0) )) -lt 3600 ] && return 0
   mkdir -p "$HE/opt" "$HE/cron.d" "$HE/codebuddy"
   # /opt 自建脚本（搭建期一次性脚本，重建成本高）
@@ -75,8 +75,11 @@ sync_host_extras(){
   # 宿主 cron 入口
   for f in /etc/cron.d/kj-*; do [ -f "$f" ] && cp -a "$f" "$HE/cron.d/" 2>/dev/null; done
   # CodeBuddy 配置层：只要配置与技能，不要 sessions/logs/blobs/traces/plugins
+  # 2026-12-10：projects 也从名单移除。它是 **聊天记录转录**（*.jsonl / tool-results），
+  # 不是配置；实测里面带 649 处明文（root 口令 770 次、手机号 40 次），
+  # 一旦 cp 进 conf/host-extras 就进了备份包、扩散到云端，且无恢复价值。
   if [ -d /root/.codebuddy ]; then
-    for p in skills projects local_plugins local_storage channels settings.json .mcp.json system-prompt.md; do
+    for p in skills local_plugins local_storage channels settings.json .mcp.json system-prompt.md; do
       [ -e "/root/.codebuddy/$p" ] && cp -a "/root/.codebuddy/$p" "$HE/codebuddy/" 2>/dev/null
     done
   fi
@@ -86,6 +89,6 @@ sync_host_extras(){
 sync_host_extras || log "WARN: host-extras sync failed（不影响主流程）"
 
 # 3) 自检调度入口：cron.d 若被清（沙箱重建），立即重建
-if [ -f ${KJ_ROOT:-/workspace/KhadaJhin}/keep/ensure-host-cron.sh ] && ! grep -q host-watchdog /etc/cron.d/kj-host-watchdog 2>/dev/null; then
-  /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/ensure-host-cron.sh
+if [ -f /workspace/KhadaJhin/keep/ensure-host-cron.sh ] && ! grep -q host-watchdog /etc/cron.d/kj-host-watchdog 2>/dev/null; then
+  /bin/bash /workspace/KhadaJhin/keep/ensure-host-cron.sh
 fi
