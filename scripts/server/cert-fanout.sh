@@ -5,7 +5,7 @@ set -u
 SRC_CRT=/opt/dsh/tls/dsh.crt
 SRC_KEY=/opt/dsh/tls/dsh.key
 HOSTCERTDIR=/workspace/KhadaJhin/conf/certs
-. /opt/frp2/vps.env
+. /opt/dsh/frp2/vps.env
 SSHK=$VPS_SSHK
 SRV=$VPS_IP
 LOG=/opt/dsh/bin/cert-fanout.log
@@ -23,13 +23,25 @@ if [ $? -eq 0 ]; then
   docker exec dsh-tls nginx -s reload 2>/dev/null && log "dsh-tls reloaded" || log "dsh-tls reload failed"
 fi
 
-# 2) 云服务器
+# 2) 云服务器（把 nginx -t / reload 的真实报错带回日志，不再吞掉）
 if scp -i "$SSHK" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 \
      "$SRC_CRT" "root@$SRV:/etc/nginx/certs/YOUR_DOMAIN.crt" >/dev/null 2>&1 &&
    scp -i "$SSHK" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 \
      "$SRC_KEY" "root@$SRV:/etc/nginx/certs/YOUR_DOMAIN.kd" >/dev/null 2>&1; then
-  ssh -i "$SSHK" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 "root@$SRV" \
-    'chmod 600 /etc/nginx/certs/YOUR_DOMAIN.kd; nginx -t >/dev/null 2>&1 && systemctl reload nginx' && log "server reloaded" || log "server reload failed"
+  ROUT=$(ssh -i "$SSHK" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 "root@$SRV" \
+    'chmod 600 /etc/nginx/certs/YOUR_DOMAIN.kd 2>/dev/null
+     STRAY=$(ls /etc/nginx/sites-enabled/ 2>/dev/null | grep -E "\.bak|\.orig|~$" | tr "\n" "," )
+     [ -n "$STRAY" ] && echo "WARN stray-in-sites-enabled: $STRAY"
+     if ! T=$(nginx -t 2>&1); then echo "NGINX_T_FAIL: $T"; exit 3; fi
+     if ! R=$(systemctl reload nginx 2>&1); then echo "RELOAD_FAIL: $R"; exit 4; fi
+     echo OK' 2>&1)
+  RC=$?
+  if [ $RC -eq 0 ]; then
+    log "server reloaded"
+    case "$ROUT" in *WARN*) log "server warn: $(printf '%s' "$ROUT" | tr '\n' ' ' | cut -c1-300)";; esac
+  else
+    log "server reload failed(rc=$RC): $(printf '%s' "$ROUT" | tr '\n' ' ' | cut -c1-400)"
+  fi
 else
   log "server push failed"
 fi

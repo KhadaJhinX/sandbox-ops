@@ -1,13 +1,13 @@
 #!/bin/bash
 set -u
-B=${KJ_ROOT:-/workspace/KhadaJhin}
+B=/workspace/KhadaJhin
 A=$B/apps/dsh
 LOG=$B/keep/logs/dsh-up.log
 mkdir -p "$B/keep/logs" "$A/tls"
 say(){ echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 if [ ! -s "$A/tls/dsh.crt" ] || [ ! -s "$A/tls/dsh.key" ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-    -keyout "$A/tls/dsh.key" -out "$A/tls/dsh.crt" -subj "/CN=${KJ_DOMAIN:-example.com}" >/dev/null 2>&1 && say "cert created"
+    -keyout "$A/tls/dsh.key" -out "$A/tls/dsh.crt" -subj "/CN=YOUR_DOMAIN" >/dev/null 2>&1 && say "cert created"
 fi
 cat > "$B/conf/dsh.env" <<'ENVF'
 GATE_CERT=/opt/dsh/tls/dsh.crt
@@ -20,7 +20,8 @@ GATE_BRAND=/opt/dsh/gate/brand
 GATE_MODE_FILE=/opt/dsh/gate/mode
 GATE_PORT=8000
 GATE_BIND=0.0.0.0
-GATE_PUBLIC_HOST=${KJ_DOMAIN:-example.com}:5633
+# 仅作兜底；真正生效的是 /opt/dsh/gate/public-host（见 gate/server.mjs）
+GATE_PUBLIC_HOST=YOUR_DOMAIN:5633
 GATE_UP_HOST=127.0.0.1
 GATE_UP_PORT=19000
 ENVF
@@ -47,15 +48,15 @@ docker rm -f dsh-web dsh-gate dsh >/dev/null 2>&1
 #   只读的是容器内 /opt/dsh-keep（ro 挂载），但真实启动参数在本文件（宿主可写）。
 #   漏掉它 dsh 的 json.log 就无上限 —— 之前误判为"不可控"，其实是本脚本漏写。
 #   加完必须重建 dsh 容器才生效（docker update 不支持 log-opt）。
-docker run -d --name dsh --restart unless-stopped --network ${KJ_NET:-kj_apps} \
-  --memory=8g --memory-swap=8g --cpus=3 --pids-limit=4096 \
+docker run -d --name dsh --restart unless-stopped --network kj_apps \
+  --memory=6g --memory-swap=6g --cpus=3 --pids-limit=4096 \
   --log-opt max-size=10m --log-opt max-file=3 \
   -v "$A":/opt/dsh -v "$B/home":/root -v "$B/keep/dsh":/opt/dsh-keep:ro \
   -v "$B/apps/node":/opt/node:ro \
   -v "$B/apps/opt-data":/opt/data:ro \
   -v /var/run/docker.sock:/var/run/docker.sock \
   --env-file "$B/conf/dsh.env" \
-  -e HOME=/root -e DSH_HOME=/opt/dsh/home -e DSHW_ADMIN_HOSTS=${KJ_DOMAIN:-example.com} \
+  -e HOME=/root -e DSH_HOME=/opt/dsh/home -e DSHW_ADMIN_HOSTS=YOUR_DOMAIN \
   -e NODE_OPTIONS=--max-old-space-size=3072 -e TZ=Asia/Shanghai \
   -e PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium-nosandbox \
   -e CHROME_PATH=/usr/local/bin/chromium-nosandbox \

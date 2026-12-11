@@ -2,9 +2,9 @@
 # 六站 DNS 快速切换：CF 隧道 <=> 自建服务器
 # 用法: cf-cutover.sh to-server <IP>    |    cf-cutover.sh to-cf
 set -u
-. /opt/frp2/cf.env
-. /opt/frp2/vps.env
-TUNNEL=CF_TUNNEL_ID.cfargotunnel.com
+. /opt/dsh/frp2/cf.env
+. /opt/dsh/frp2/vps.env
+TUNNEL=bba581bb-8acd-48f5-b0a9-24fccea35088.cfargotunnel.com
 NAMES="YOUR_DOMAIN YOUR_DOMAIN YOUR_DOMAIN YOUR_DOMAIN YOUR_DOMAIN YOUR_DOMAIN"
 API=https://api.cloudflare.com/client/v4
 AUTH=(-H "X-Auth-Email: $CF_EMAIL" -H "X-Auth-Key: $CF_KEY" -H "Content-Type: application/json")

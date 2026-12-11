@@ -2,7 +2,7 @@
 # 十分钟一次的健康检查 + 自愈：frpc / gate / 证书三方一致性 / 服务器可达性
 set -u
 LOG=/opt/dsh/bin/health.log
-. /opt/frp2/vps.env
+. /opt/dsh/frp2/vps.env
 SSHK=$VPS_SSHK
 SRV=$VPS_IP
 log(){ echo "$(date '+%F %T') $*" >> "$LOG"; }

@@ -1,5 +1,4 @@
 #!/bin/bash
-# 域名走环境变量 KJ_DOMAIN（默认 example.com），脚本里不写真实域名
 # 单容器内跑 dsh-web(127.0.0.1:19000) + dsh-gate(0.0.0.0:18000)
 # 启动前先跑 bootstrap-env.sh 补齐系统环境（容器重建自 node:24-bookworm-slim 时会缺失）
 set -u
@@ -53,12 +52,14 @@ export NODE_OPTIONS="${NODE_OPTIONS_OVERRIDE:---max-old-space-size=3072}"
 #   实测重启后冷读完 32 个会话：内存 1.49G→1.27G，OOM 计数停在 22 未增。
 
 # purge 的插件路由有同源准入：Host 必须是回环/绑定地址/显式信任列表，否则一律 403
-# "cross-origin blocked"。云端经 https://${KJ_DOMAIN:-example.com} 访问，Host 是公网域名，
+# "cross-origin blocked"。云端经 https://YOUR_DOMAIN 访问，Host 是公网域名，
 # 不写进白名单的话 Purge 面板、技能管理这类插件页全都读不到状态。
-export PURGE_TRUSTED_HOSTS=${KJ_DOMAIN:-example.com},127.0.0.1,localhost
+export PURGE_TRUSTED_HOSTS=YOUR_DOMAIN,127.0.0.1,localhost
 NODE=/usr/local/bin/node
 WEB=/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js
 GATE=/opt/dsh/gate/server.mjs
+# 2026-12-11：容器一起来就把 frp 出口拉起（六站隧道）。幂等，已在跑则 5ms 内退出。
+[ -x /opt/dsh/bin/frp2-up.sh ] && ( bash /opt/dsh/bin/frp2-up.sh >/dev/null 2>&1 & )
 say(){ echo "$(date '+%F %T') $*"; }
 
 # CA 证书：容器镜像不带 ca-certificates，会让 cloudflared(pocket 快速隧道) 等 Go 程序
@@ -70,7 +71,7 @@ fi
 
 # craft-anything 的包装脚本要调宿主机 docker，而宿主机 daemon 看不到容器内的 /opt/dsh，
 # 必须传宿主机上等价的绝对路径（本沙箱 /workspace/KhadaJhin/apps/dsh = 容器内 /opt/dsh）
-export CRAFT_ROOT=${KJ_ROOT:-/workspace/KhadaJhin}/apps/dsh
+export CRAFT_ROOT=/workspace/KhadaJhin/apps/dsh
 
 # vendor 工具软链：老机 /usr/local/bin 里有 jadx/adb/apktool/wabt，技能按名字直接调。
 # 镜像里已建过一次，这里幂等补建（vendor 内容变了也不会漏）。
@@ -113,8 +114,13 @@ while true; do
   if [ -x /opt/dsh-keep/credentials-guard.sh ]; then
     bash /opt/dsh-keep/credentials-guard.sh
   fi
+  # 2026-12-11：对外地址只认这一个文件（KhadaJhin 持久层），换端口/域名改它即可，
+  # 不用重建容器；本循环每轮都重读，所以 pkill 掉 web 就会用新值拉起。
+  PUBHOST=$(tr -d ' \r\n' < /opt/dsh/gate/public-host 2>/dev/null)
+  [ -n "$PUBHOST" ] || PUBHOST=YOUR_DOMAIN:5633
+  PUBHOSTNAME=${PUBHOST%%:*}
   NODE_OPTIONS="${NODE_OPTIONS_OVERRIDE:---max-old-space-size=3072}" "$NODE" "$WEB" web --host 127.0.0.1 --port 19000 \
-    --public-url https://${KJ_DOMAIN:-example.com}:5633 --no-open --trusted-host ${KJ_DOMAIN:-example.com} \
+    --public-url "https://$PUBHOST" --no-open --trusted-host "$PUBHOSTNAME" \
     >>/opt/dsh/dsh-web.log 2>&1 &
   W=$!
   # 未登录时 19000 回 401，用 -f 会判失败并白等 40 秒；端口一旦应答就算就绪

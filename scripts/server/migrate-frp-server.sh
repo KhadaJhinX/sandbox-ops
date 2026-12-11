@@ -9,9 +9,9 @@ SPORT=${3:-22}
 bash /opt/dsh/bin/provision-server.sh "$IP" "${PASS:-}" "$SPORT" || { echo "装机失败，未改动 frpc"; exit 1; }
 
 echo "== 切换沙箱 frpc 指向 =="
-sed -i "s|^VPS_IP=.*|VPS_IP=$IP|" /opt/frp2/vps.env
-sed -i "s|^serverAddr = .*|serverAddr = \"$IP\"|" /opt/frp2/frpc.toml
-grep -E '^serverAddr' /opt/frp2/frpc.toml
+sed -i "s|^VPS_IP=.*|VPS_IP=$IP|" /opt/dsh/frp2/vps.env
+sed -i "s|^serverAddr = .*|serverAddr = \"$IP\"|" /opt/dsh/frp2/frpc.toml
+grep -E '^serverAddr' /opt/dsh/frp2/frpc.toml
 pkill -x frpc 2>/dev/null; sleep 1
 bash /opt/dsh/bin/frp2-up.sh
 sleep 4
