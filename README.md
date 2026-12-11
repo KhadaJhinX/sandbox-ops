@@ -8,6 +8,28 @@
 
 ---
 
+## 2026-12-11 起的架构：六站落地自建服务器
+
+六站已从「Cloudflare 隧道回源」改为「自建云服务器 + frp 回源」，CF 降为 DNS 与缓存层：
+
+```
+浏览器 ─→ Cloudflare（橙云 / 缓存）
+            ↓ A 记录
+        自建 VPS nginx(443, LE 泛域名) ─→ frps:7000
+                                             ↑ frp 隧道
+                                    沙箱内 frpc（唯一常驻）
+                                             ↓
+                                    172.x:8001..8006 六个站点容器
+```
+
+变化的意义：**延迟可预期、证书自己签、服务器可随时换、可随时退回隧道**。
+换机只要两条命令（见 [docs/server-migration.md](docs/server-migration.md)），
+因为所有脚本都从 `/opt/frp2/vps.env` 取地址，没有一个写死 IP。
+
+> 下面"四道防线"仍然成立——只是"判死"的位置从 Cloudflare Worker 扩展到了容器外的 cron + 一台真服务器。
+
+---
+
 ## 四道防线
 
 ```
@@ -25,7 +47,7 @@
 │           host-watchdog.sh           宿主侧看门狗           │
 │  ④ 数据    kj-backup.sh         22:00 全量 + sha256 + .done │
 │           kj-resume.sh          整点 断点续传 / 残包重打     │
-│           manifest-check.sh     06:00 6736 文件基线校验      │
+│           manifest-check.sh     06:00 6733 文件基线校验      │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -41,7 +63,7 @@
 | 定时任务 | 17 条，按分钟分档错峰（`0,10,20…` 与 `5,15,25…` 两条车道，避免写同一文件互覆盖） |
 | 巡检 | **1060 行脚本 / 70 项判定**（69 OK + 1 SKIP 是正常态），每 10 分钟一轮，`flock` 单实例 |
 | 备份 | 每日 22:00 全量，单份 **14G**，保留 **7 天**，本地 + OneDrive 双存，带 `.sha256` |
-| 完整性 | **6736 个文件** 基线（12-06 刷新），少一个即 FAIL |
+| 完整性 | **6733 个文件** 基线（12-11 刷新），少一个即 FAIL |
 | 内存护栏 | 2 分钟一次；`oom_score_adj` **四档**（隧道 -950 / 底座 -700 / DSH -300 / 桌面 +600）+ 两档水位回收 |
 | 隧道 | 三路并存：cloudflared / cpolar / frp |
 | 保活层数 | **三层**：cron 内环 → 哨兵容器（restart:always）→ Cloudflare Worker 判死 |
@@ -74,6 +96,7 @@ scripts/
   manifest-check.sh     业务目录完整性基线（manifest-daily.sh 每周重建）
   verify-all.sh         129 行 / 27 项全量复验：把所有修复点重跑一遍
   hooks/                容器 init/profile 钩子（重建后自动恢复环境）
+  server/               服务端出口：provision / migrate / cutover / cert-fanout / frp2-up / health
   sites-up.sh           站点拉起：幂等判断 + 内存/CPU 限额 + 反代挂载（示例已剔除商业站点）
   secret-scan.sh        明文凭据扫描（每 30 分钟；容器内可改写 + 宿主只读两层）
   secret-scan-host.py   宿主侧明文巡检（只读、只统计；凭据工作区单独计数不算泄露）
@@ -88,7 +111,7 @@ scripts/
   biz.sh                业务自动化调度 wrapper
 workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
 dsh/                    容器内远景：镜像 + 主进程监督 + 内存自限 + Chromium 治理（配 dsh/README.md）
-docs/                   九篇设计文档（迁移审计报告含环境细节，不随仓库公开）
+docs/                   十篇设计文档（迁移审计报告含环境细节，不随仓库公开）
 RESTORE.md              恢复手册：从零到可用
 deploy/                 容器编排：docker-compose.example.yml + 为什么"全目录挂载"能救卡死
 configs/                示例配置（值全部是占位符）
@@ -102,12 +125,13 @@ configs/                示例配置（值全部是占位符）
 |---|---|
 | [docs/keepalive.md](docs/keepalive.md) | 双环保活：内环 cron + 外环 Worker 判死，token 滚动与 401 排查 |
 | [docs/backup.md](docs/backup.md) | `.tgz + .sha256 + .done` 三件套与整点自愈，RPO 怎么保证 |
-| [docs/integrity.md](docs/integrity.md) | 6736 文件基线：哪些该排除，为什么假阳性会演变成死锁 |
+| [docs/integrity.md](docs/integrity.md) | 6733 文件基线：哪些该排除，为什么假阳性会演变成死锁 |
 | [docs/oom.md](docs/oom.md) | 无 swap 下怎么不被 OOM 杀：预算、阈值、`oom_score_adj` 分级 |
 | [docs/tunnel.md](docs/tunnel.md) | cpolar / frp / CF Tunnel / Tailscale 四路对比与适用边界 |
 | [docs/gotchas.md](docs/gotchas.md) | 七个真踩过的坑（TZ、overlayfs、hairpin NAT、随机容器泄漏…） |
 | [docs/detectors.md](docs/detectors.md) | 70 项判定项逐条讲：查什么、判据怎么写、为什么加 |
 | [docs/incidents.md](docs/incidents.md) | 六次事故复盘：一次 9 小时静默停摆、12 GB core、脱敏备份成了明文避难所 |
+| [docs/server-migration.md](docs/server-migration.md) | 换一台服务器要几步：两条命令；证书为什么"一签三推" |
 | [docs/desktop.md](docs/desktop.md) | Web 桌面暴露：TLS 端口、basic auth、WebSocket 超时、临时链接风险 |
 
 ---
