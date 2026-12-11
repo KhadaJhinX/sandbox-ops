@@ -1,7 +1,7 @@
 #!/bin/bash
 # 业务目录完整性闸门（2026-11-16 建立）
 #
-# 背景：2026-11-16 11:00 <YOUR_DOMAIN> 突然 500，原因是 Blog 插件
+# 背景：2026-11-16 11:00 YOUR_DOMAIN 突然 500，原因是 Blog 插件
 # zibll_Add_ons_MJ/inc/options/core.php 从磁盘上消失了；而备份脚本当时写的
 # --exclude='core.*' 又把它排除在增量包外 —— 「线上缺文件 + 备份也缺」双杀，
 # 直到访问报错才发现。这个脚本专防这一类：
@@ -15,6 +15,8 @@
 # 2026-11-17 加固 / 2026-11-18 补一条：scan() 排除四类「非业务文件」——
 #   1) OS 垃圾：.DS_Store / Thumbs.db / desktop.ini
 #   2) 运行时日志：*.log、data/logs/*
+# 2026-12-11 补：轮转日志 *.log.N 此前漏排除 —— `! -name "*.log"` 只匹配以 .log 结尾的，
+#   pay_hub.log.2/.3 被轮转清掉后触发 MISSING=2 误报（6734 vs 6736）。已加 ! -name "*.log.[0-9]*"。
 #   3) SQLite 瞬时文件：*-wal / *-shm / *-journal（checkpoint 时会被截为 0 或
 #      消失，实测 17:21 触发过一次 ZEROED 假阳性）
 # 原因：这些不是业务文件，却会被 find 扫进基线，一旦清理/轮转就触发「缺失/
@@ -37,7 +39,7 @@ scan() {
         ! -path "*/.git/*" ! -path "*/node_modules/*" ! -path "*/__pycache__/*" \
         ! -path "*/.venv/*" ! -path "*/data/backup/*" ! -path "*/data/backups/*" \
         ! -path "*/data/logs/*" \
-        ! -name "*.log" ! -name ".DS_Store" ! -name "Thumbs.db" ! -name "desktop.ini" \
+        ! -name "*.log" ! -name "*.log.[0-9]*" ! -name ".DS_Store" ! -name "Thumbs.db" ! -name "desktop.ini" \
         ! -name "*-wal" ! -name "*-shm" ! -name "*-journal" \
         ! -name "*.bak" ! -name "*.bak-*" ! -name "*.bak.*" ! -name "*.orig" ! -name "*~" \
         -printf "$a\t%s\t%p\n" 2>/dev/null )
