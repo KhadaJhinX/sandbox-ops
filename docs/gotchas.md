@@ -75,3 +75,26 @@ cron 起作业时**不继承 daemon 的 TZ**。
 - 其余目录多为 overlayfs，重启即丢
 
 **在容器里做运维，第一条永远是：先搞清哪块盘会丢、哪块不会。**
+
+---
+
+## 2026-12-13/14 新增
+
+1. **pnpm install 会先删 modules 再解析依赖**。`ERR_PNPM_NO_MATCHING_VERSION` 报出来时目录已经空了。
+   执行前必须有 pnpm store（`/opt/dsh/.pnpm-store`，1.1 GB）或备份兜底。
+
+2. **插件豁免是安全网，不是消警告工具**。`engines.dsh` 明确排除当前版本的插件，加豁免强行加载
+   会让它在不认识的运行时里跑——实测 `dsh-ops@0.5.7` 豁免后 `publication/registrar.js` 抛
+   `AggregateError`，新建会话直接失败。正确姿势：让 DSH 跳过它，等上游适配。
+
+3. **日志是追加写的，`tail` 验证是假的**。`dsh-web.log` 由 supervise 追加，重启后 `tail -60`
+   拿到的多是上一轮记录。验证改没生效：把日志 mv 走再重启，看新文件。
+
+4. **DSH 插件错误分类在 Windows 上有缺陷**：gh 缺失时 Linux 走 `GhMissingError` → 友好文案；
+   Windows 的 cmd.exe 多行参数抛其他异常 → 落到 `unavailable` 显示原始堆栈。不是云端有特殊配置。
+
+5. **本机测量不可信时的三件套**：`https_proxy` 指向 WorkBuddy sandbox-cli（端口每会话都变）、
+   Clash Verge 系统代理 7897、`atguigu` 隧道网卡（RouteMetric 1，MTU 1480）接管默认路由。
+   可信测法：`curl --noproxy '*'` ＋ 临时禁用隧道网卡，或**从沙箱侧反向 curl 公网验证**（最可靠）。
+
+6. **「多个不相干站点同时 502」= 本机网络**。这是 12-14 最大的教训，判据和处置见 tunnel.md。

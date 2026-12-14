@@ -1,4 +1,4 @@
-# 沙箱 cron 全量编排示例（17 条有效任务）
+# 沙箱 cron 全量编排示例（17 条有效任务，2026-12-14 与线上逐行对齐）
 # ─────────────────────────────────────────────────────────────
 # 这份文件本身就是设计文档：任务分组、时刻约定、每条为什么这么挂。
 # 使用时把 ${KJ_ROOT} 换成你的项目根，并确认每行指向的脚本存在。
@@ -18,22 +18,31 @@ TZ=Asia/Shanghai
 */3 * * * * ${KJ_ROOT}/keep/selfkeep/run.sh
 @reboot sleep 40; ${KJ_ROOT}/keep/selfkeep/run.sh
 # 2026-11-24 用户定稿：每天一份全量（v16，本地与 OneDrive 各持 7 份，无增量逻辑），固定 22:00
-0 22 * * * /bin/bash ${KJ_ROOT}/keep/backup/kj-backup.sh >/dev/null 2>&1
+# 2026-12-14 更新：22:00 备份加 ionice -c3 nice -n 19（12-13 IO 风暴后统一降 IO 优先级）
+0 22 * * * ionice -c3 nice -n 19 /bin/bash ${KJ_ROOT}/keep/backup/kj-backup.sh >/dev/null 2>&1
 # 整点自愈：① tgz+sha256 齐但缺 .done → 续传不重压；② tgz 无 sha256 且停写 ≥30min
 # （容器/平台重启把 tar 杀掉）→ 丢弃残包，重打当天这份。没有它，任何一次意外中断都会让
 # 当天的备份静默丢失，直到第二天 22:00。
-0 * * * * /bin/bash ${KJ_ROOT}/keep/backup/kj-resume.sh >/dev/null 2>&1
+# 2026-12-14 更新：整点 hourly（原来是 0 * * * *）
+@hourly /bin/bash ${KJ_ROOT}/keep/backup/kj-resume.sh >/dev/null 2>&1
 # 巡检（迁自老机 healthcheck.sh，已按新架构重写）
 */10 * * * * /usr/bin/flock -n /tmp/healthcheck.lock /bin/bash ${KJ_ROOT}/keep/healthcheck.sh >/dev/null 2>&1
 # 内存安全线 / OOM 护栏：给关键进程压 oom_score_adj，并在 anon+shmem 超 75%/88% 时
 # 分级回收 Chromium 与构建进程，避免内核 OOM killer 随机挑中 sshd/cloudflared 导致失联。
 */2 * * * * /usr/bin/flock -n /tmp/mem-guard.lock /bin/bash ${KJ_ROOT}/keep/mem-guard.sh >/dev/null 2>&1
+# IO 饥饿护栏（2026-12-13 新增）：btrfs 内核锁层阻塞 /proc/pressure/io 看不到，
+# 用「load + 扫描类进程 + D 态数量」三者联合判定，命中就 kill 掉扫描类任务。
+*/2 * * * * /usr/bin/flock -n /tmp/io-guard.lock /bin/bash ${KJ_ROOT}/keep/io-guard.sh >/dev/null 2>&1
+# crontab 文件守护（2026-12-13 新增）：crontab 命令写 /var/spool/cron/crontabs/root，
+# 而 s6 重建容器读 /etc/crontabs/root，两者路径与格式都不同、从不同步；
+# 此守护每次比对 /etc/crontabs/root，不同就补（纯幂等）。
+*/2 * * * * /usr/bin/flock -n /tmp/cron-file-guard.lock /bin/bash ${KJ_ROOT}/keep/cron-file-guard.sh >/dev/null 2>&1
 # 沙箱外保活（wb-keeper）健康度观测：读 CF KV 的 lastPingCode/lastPull/left，只写 cf-watch.log。
 #   不发信、不写告警专线文件；判死发信归 Cloudflare 的 wb-watch。
 */30 * * * * /usr/bin/flock -n /tmp/cf-watch.lock /bin/bash ${KJ_ROOT}/keep/cf-watch.sh >/dev/null 2>&1
 # 业务自动化（迁自旧云主机）
 */30 * * * * /bin/bash ${KJ_ROOT}/keep/biz.sh domain
-0 6 * * * /bin/bash ${KJ_ROOT}/keep/biz.sh daily
+# biz.sh daily 原 0 6 挂点已于 2026-12-14 并入 daily-scans.sh 批处理入口（见文件尾部）
 # 皮皮虾（New API）每日签到：已按用户要求于 2026-11-16 删除（跑不通，且 06:30 违反
 # 「定点任务只允许 00:00 / 06:00」的约定）。脚本仍留在 apps/ops-scripts/pipixia-checkin，
 # 以后要恢复只需在此加一行。
@@ -47,17 +56,16 @@ TZ=Asia/Shanghai
 #   1) 改 apps/ops-private/server-expiry.conf 里的 EXPIRY / NAME / IP
 #   2) 取消下面这行注释，再 crontab 本文件即可
 # 0 9 * * * /bin/bash ${KJ_ROOT}/apps/ops-scripts/server-expiry.sh >/dev/null 2>&1
-*/10 * * * * /bin/bash ${KJ_ROOT}/keep/ensure-host-cron.sh >/dev/null 2>&1
-0 * * * * /bin/bash ${KJ_ROOT}/keep/log-trim.sh >/dev/null 2>&1
+@hourly /bin/bash ${KJ_ROOT}/keep/ensure-host-cron.sh >/dev/null 2>&1
+@hourly ionice -c3 nice -n 19 /bin/bash ${KJ_ROOT}/keep/log-trim.sh >/dev/null 2>&1
+# 2026-12-14 更新：ensure-host-cron */10→@hourly、log-trim 0 *→@hourly（加 ionice/nice）
 # 2026-11-17 三处降频（用户确认）：domain 15→30、log-trim 30→60、ensure-host-cron 2→10
 # 2026-11-18 再降一处：cf-watch 10→30（它是纯日志观测，判死去抖阈值本来就是 60min，10min 采样是 6 倍超采）
 # 2026-11-17 删除：sql_mode 已固化到容器（去掉 --sql-mode 命令行覆盖，改由 mysqld-auto.cnf 提供），不再需要每 15 分钟兜底
-# WorkBuddy 档案镜像（本地 .workbuddy -> 本地 mnemon -> 云端 docs，单向补齐）
-#PAUSE sync-wb-docs 保持停用（2026-11-19 用户定稿）：三端最终一致，但 WorkBuddy 与云端 DSH **不直接接触**——
-#  内容统一经「WorkBuddy → 本地DSH → 沙箱DSH」间接流转，由 dsh-memory-merge.py / dsh-docs-sync.py 承担。
-#  因此云端 documents/ 里出现 workbuddy-*.md 是符合设计的（来自本地 DSH 镜像），不是被本条推上去的。
-#  恢复时删掉下一行行首的 "# " 即可（2026-11-19 从说明文字里拆出来单独成行，避免误删 # 后整行报废）：
-# */30 * * * * /usr/bin/python3 ${KJ_ROOT}/keep/sync-wb-docs.py >/dev/null 2>>${KJ_ROOT}/keep/logs/sync-wb-docs.err
+# 2026-12-14 更新（用户规矩：定点任务只保留 22:00 备份一个刻度，其余改频率型并降频）：
+#   ensure-host-cron */10 → @hourly、log-trim 0 * → @hourly（加 ionice/nice）、
+#   biz.sh daily 0 6 取消（并入 daily-scans.sh 批处理）、
+#   mnemon-files 0,10,..50 → */30（加 ionice/nice）、dsh-memory-merge 5,15..55 → */30
 
 # ── 三端记忆系统（2026-11-17 用户最终定义的两级链路）──────────────────────
 #   ① 沙箱 DSH <-> 本地 DSH：完全同步（记忆 + 文档 + 各种东西）
@@ -82,25 +90,30 @@ TZ=Asia/Shanghai
 #
 # 2026-11-17 新增文档层：此前 documents 从没人同步，实测云端 343 篇 / 本地 321 篇，
 # 且 7 篇 workbuddy-*.md 本地每晚还在更新、云端停在 11-08 旧快照。
-0,10,20,30,40,50 * * * * /bin/bash ${KJ_ROOT}/keep/mnemon-files.sh >/dev/null 2>>${KJ_ROOT}/keep/logs/mnemon-files.err
-5,15,25,35,45,55 * * * * ${KJ_ROOT}/keep/dsh-memory-merge.py >/dev/null 2>>${KJ_ROOT}/keep/logs/dsh-memory-merge.err
+# 2026-12-14 更新：两条记忆任务从每 10 分钟降为每 30 分钟（内容更新频率低，10 分钟是超采），
+#   且 mnemon-files 加 ionice -c3 nice -n 19，避免与全盘扫描抢 IO。
+*/30 * * * * ionice -c3 nice -n 19 /bin/bash ${KJ_ROOT}/keep/mnemon-files.sh >/dev/null 2>>${KJ_ROOT}/keep/logs/mnemon-files.err
+*/30 * * * * ${KJ_ROOT}/keep/dsh-memory-merge.py >/dev/null 2>>${KJ_ROOT}/keep/logs/dsh-memory-merge.err
 
 # 2026-11-19 用户定稿：52frp 流量余额告警（frp-traffic-alert.py）整条删除 ——
 #   frp 只保留隧道本体（frpc-up.sh 保活 + healthcheck 的 frpc 存活项），不再监控流量余额。
 #   沙箱内发信者只剩「域名监控」（biz.sh domain → domain-watch.py）；
 #   沙箱彻底死掉的判死仍由沙箱外 Cloudflare Worker wb-watch 负责。
 
-# 业务目录完整性闸门：基线 6753 个文件，少一个/被清空就 FAIL。
+# 业务目录完整性闸门：基线 6733 个文件，少一个/被清空就 FAIL。
 # 2026-11-17 加固：scan() 排除 OS 垃圾(.DS_Store/Thumbs.db/desktop.ini)、运行时日志
 #   (*.log、data/logs/*)、SQLite 瞬时文件(*-wal/*-shm/*-journal) —— 这些非业务文件
 #   被清理/轮转/checkpoint 后会触发 FAIL 假阳性甚至永久死锁。
+# 2026-12-11 修复：`! -name "*.log"` 匹配不到轮转出的 *.log.2，补 `! -name "*.log.[0-9]*"`。
 # check 每天跑、gen 每周日跑，且 gen 严格排在 check 成功之后（wrapper 里保证）。
 #
-# 定点任务时刻约定（2026-11-18 用户 m00667 定案）：**全环境只有一个定点任务不在 06:00，
-# 就是备份在 22:00**；其余每天一次的定点任务一律 06:00。
-#  06:00  biz.sh daily(微信日报) / manifest-daily(本段) / secret-scan / 宿主 kj-acme
-#  22:00  kj-backup.sh
-# 每小时整点的 kj-resume / log-trim、以及 */N 轮询类任务不属此约定。
-0 6 * * * /bin/bash ${KJ_ROOT}/keep/manifest-daily.sh >/dev/null 2>&1
+# 定点任务时刻约定（2026-12-14 用户更新）：**定点任务只保留 22:00 备份一个刻度**；
+# 原先 06:00 一族的 manifest/secret-scan/biz daily 合并进 daily-scans.sh 批处理入口，
+# 挂 0 */6（每 6 小时）频率型；内部串行 + ionice -c3 nice -n 19，
+# 单次约 22 秒（biz 1s + manifest 1s + secret-scan 20s），一天 4 次负担极轻。
+# 12-13 的 IO 风暴正是三个全盘扫描同时起造成的，频率型+串行就是为此而改。
+#  每小时整点的 kj-resume / log-trim、以及 */N 轮询类任务不属此约定。
+# 2026-12-14 说明：daily-0600.sh 是旧名（内容与 daily-scans.sh 相同），线上保留旧名兼容。
+0 */6 * * * /bin/bash ${KJ_ROOT}/keep/daily-scans.sh >/dev/null 2>&1
 # 2026-11-17 新增：每天 06:00 扫一遍记忆库，确认没有明文凭据入库（conf/secrets.list 为准）
-0 6 * * * /bin/bash ${KJ_ROOT}/keep/secret-scan.sh >/dev/null 2>&1
+# 2026-12-14 起该任务并入上面的 daily-scans.sh（入口内串行执行），不再单挂。

@@ -16,8 +16,13 @@
 ## 做法
 
 - `manifest/apps.manifest` 存基线：每个业务文件的相对路径（+ 指纹）。
-- `manifest-check.sh` 每早 06:00 跑一次，逐项比对。
+- `manifest-check.sh` 经 `daily-scans.sh` 批处理入口跑（2026-12-14 起 `0 */6` 每 6 小时，
+  内部串行 + `ionice -c3 nice -n 19`），逐项比对。此前是每早 06:00 单挂一条 cron。
 - `manifest-daily.sh` 每周日重新 `gen` 一次基线，且**严格排在 check 成功之后**（wrapper 里保证）。
+
+> 2026-12-14 改频率型的原因：12-13 一次 IO 风暴中三个全盘扫描（manifest / secret-scan / biz daily）
+> 同时起，btrfs 内核锁层直接把整个桌面卡死。之后所有定点任务只保留 22:00 备份一个刻度，
+> 其余合并进 `daily-scans.sh`（串行 + 降 IO 优先级），频率 0 */6。
 
 **顺序很关键**：先 check 再 gen，否则拿一份已经被破坏的现状去覆盖基线，
 闸门就自己把标准降下来了——这类"自愈式腐化"比故障更危险。

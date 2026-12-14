@@ -5,6 +5,16 @@ LOG=$K/keepalive.log
 log(){ echo "$(date '+%F %T') $*" >> $LOG; }
 NEED_HUP=0
 
+# 0) docker 自定义网络兜底（2026-12-13 新增）
+#    docker daemon 重启 / 平台抖动会丢自定义网络 kj_apps，挂在它上面的容器随即退出。
+#    以前要等流程走到最后 sites-up 才补，期间容器反复"退出-重建"，每次重建都触发
+#    InnoDB 崩溃恢复 → btrfs IO 风暴 → 整个桌面卡死。现在第一步就补齐。
+for _n in kj_apps pay_hub_default; do
+  docker network inspect "$_n" >/dev/null 2>&1 || {
+    docker network create "$_n" >/dev/null 2>&1 && log "recreate network $_n"
+  }
+done
+
 # ---- 自锁（2026-12-09）----
 # 本脚本是四个高频任务里唯一没有加锁的（healthcheck/mem-guard/cf-watch 都有）。
 # cron */2 与 @reboot、bootstrap.sh（启动时连调两次）并发时，实例A 在
@@ -144,7 +154,7 @@ if [ -x "$CFBIN" ] && [ -s "$CFTOK" ]; then
     if [ "$_local" = "000" ]; then
       : # 本机桌面自己就没起来，不归隧道管（另有容器自愈）
     else
-      _code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://<YOUR_DOMAIN>/ 2>/dev/null)
+      _code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://desktop.YOUR_DOMAIN/ 2>/dev/null)
       case "$_code" in
         000|5??)
           _n=$(cat "$CFST" 2>/dev/null || echo 0); _n=$((_n+1)); echo $_n > "$CFST"
@@ -176,7 +186,14 @@ if [ "${_n:-0}" -lt 7 ]; then
 fi
 
 # ---- 9) DSH 自愈 ----
-_c=dsh
-if [ ! -f "/workspace/KhadaJhin/keep/$_c/DISABLE" ] && ! docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "$_c"; then
-  /bin/bash /workspace/KhadaJhin/keep/dsh/dsh-up.sh 9>&-
-fi
+# dsh / wechat 拉起（2026-12-13 改循环：新增 wechat 容器自愈，同一套 DISABLE 开关）
+for _c in dsh wechat; do
+  # 禁用开关：存在 DISABLE 文件则不自动拉起（临时停服务用）
+  [ -f "${KJ_ROOT:-/workspace/KhadaJhin}/keep/$_c/DISABLE" ] && continue
+  if ! docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "$_c"; then
+    case "$_c" in
+      dsh)    /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/dsh/dsh-up.sh 9>&- ;;
+      wechat) /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/wechat/wechat-up.sh 9>&- ;;
+    esac
+  fi
+done

@@ -8,6 +8,23 @@ mkdir -p "$R/keep/logs"
 touch "$L" 2>/dev/null
 say(){ echo "$(date "+%F %T") $*" >> "$L"; }
 
+# ---- docker 可用性前置闸（2026-12-13 新增）----
+# 踩坑：dockerd 不在本 PID 命名空间时，docker 命令全部"快速失败"(0.1s)。
+#   sites-up 里 `for i in $(seq 1 60); do docker exec ...; sleep 2; done` 会空转满 120s，
+#   于是 keepalive 每 4 分钟就"跑一次、卡 2 分钟"，日志里刷出假的
+#   "net kj_apps created" / "start kj-mysql"（say 在 create 失败时也会执行）。
+#   这不是容器真的在重建，是误报 + 无谓 IO。
+# 做法：docker 不可用就直接退出（exit 0 不告警），并**只在状态变化时**记一行。
+if ! docker info >/dev/null 2>&1; then
+  _ST=$R/keep/logs/.sites-docker-down
+  if [ ! -f "$_ST" ]; then
+    say "docker unavailable, skip self-heal (will not spam)"
+    : > "$_ST"
+  fi
+  exit 0
+fi
+rm -f "$R/keep/logs/.sites-docker-down" 2>/dev/null
+
 need(){ docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -q true; }
 have_img(){ docker image inspect "$1" >/dev/null 2>&1; }
 load_img(){ # name file
@@ -17,21 +34,34 @@ load_img(){ # name file
   gunzip -c "$IMG/$2" | docker load >/dev/null 2>&1
 }
 
-docker network inspect kj_apps >/dev/null 2>&1 || { docker network create kj_apps >/dev/null 2>&1; say "net kj_apps created"; }
+docker network inspect kj_apps >/dev/null 2>&1 || { docker network create kj_apps >/dev/null 2>&1 && say "net kj_apps created"; }
 docker network inspect pay_hub_default >/dev/null 2>&1 || docker network create pay_hub_default >/dev/null 2>&1
 
 # MySQL
 if ! need kj-mysql; then
+  # 2026-12-13: 网络抖动（kj_apps 丢失）时容器会退出。旧逻辑直接 rm -f 重建，
+  #   每次重建 InnoDB 都要做崩溃恢复 —— 在 btrfs 上是 IO 风暴（实测 load 冲到 150+、
+  #   桌面端整体超时）。绝大多数情况容器本身是好的，只是停了/网络没了。
+  #   所以先尝试 start 复用原实例，只有 start 也失败才重建。
+  if docker start kj-mysql >/dev/null 2>&1; then
+    say "resume kj-mysql (soft start, no rebuild)"
+    for i in $(seq 1 30); do docker inspect -f '{{.State.Running}}' kj-mysql 2>/dev/null | grep -q true && break; sleep 2; done
+  fi
+fi
+if ! need kj-mysql; then
   docker rm -f kj-mysql >/dev/null 2>&1
   RP=$(cat "$R/conf/mysql_root" 2>/dev/null)
-  say "start kj-mysql"
-  docker run -d --name kj-mysql --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
+  if docker run -d --name kj-mysql --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
     -e TZ=Asia/Shanghai -e MYSQL_ROOT_PASSWORD="$RP" \
     -v "$R/data/mysql:/var/lib/mysql" --memory 1g --memory-swap 1g --cpus 1 --pids-limit 1024 \
     mysql:8.0.30 --sql-mode=NO_ENGINE_SUBSTITUTION --character-set-server=utf8mb4 \
     --collation-server=utf8mb4_unicode_ci --innodb-buffer-pool-size=768M \
-    --default-authentication-plugin=mysql_native_password >/dev/null 2>&1
-  for i in $(seq 1 60); do docker exec kj-mysql mysql -uroot -p"$RP" -Nse "select 1" >/dev/null 2>&1 && break; sleep 2; done
+    --default-authentication-plugin=mysql_native_password >/dev/null 2>&1; then
+    say "start kj-mysql (rebuilt)"
+  else
+    say "FAILED to start kj-mysql (docker run error)"
+  fi
+  for i in $(seq 1 30); do docker exec kj-mysql mysql -uroot -p"$RP" -Nse "select 1" >/dev/null 2>&1 && break; sleep 2; done
 fi
 
 # 导航
@@ -72,9 +102,10 @@ fi
 if ! need blog-hub; then
   load_img wordpress:php8.4-apache x
   docker rm -f blog-hub >/dev/null 2>&1; say "start blog-hub"
+  WP_DB_PASS=$(grep -m1 '^WP_DB_PASS' "$R/conf/blog.env" 2>/dev/null | cut -d= -f2-)
   docker run -d --name blog-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
     -e WORDPRESS_DB_HOST=kj-mysql -e WORDPRESS_DB_NAME=kj_blog -e WORDPRESS_DB_USER=kj_blog \
-    -e WORDPRESS_DB_PASSWORD=${WP_DB_PASS:?请设置 WP_DB_PASS} \
+    -e WORDPRESS_DB_PASSWORD="$WP_DB_PASS" \
     -v "$R/apps/Blog_Hub:/var/www/html" -p 0.0.0.0:8002:80 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 512 wordpress:php8.4-apache >/dev/null 2>&1
 fi
 

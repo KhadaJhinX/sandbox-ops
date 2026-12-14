@@ -90,11 +90,11 @@ c=$(curl -sk -o /dev/null -w '%{http_code}' -m 8 https://172.18.0.1:19443/ 2>/de
 # 2026-11-17：沙箱回环打自己的公网 5633 会时通时不通（hairpin NAT），
 # 10:00 那次 fail=1 就是这么来的假告警。改为：公网 000 时再探一次本地 TLS 入口，
 # 本地通 → 记 ok（附注），本地也不通 → 才真 fail。
-c=$(curl -s -o /dev/null -w '%{http_code}' -m 12 https://<YOUR_DOMAIN>:5633/ 2>/dev/null)
+c=$(curl -s -o /dev/null -w '%{http_code}' -m 12 https://YOUR_DOMAIN:5633/ 2>/dev/null)
 if [ "$c" = "200" ]; then
   ok dsh-public "5633 -> 200"
 else
-  c2=$(curl -sk -o /dev/null -w '%{http_code}' -m 8 -H 'Host: <YOUR_DOMAIN>:5633' https://172.18.0.1:19443/ 2>/dev/null)
+  c2=$(curl -sk -o /dev/null -w '%{http_code}' -m 8 -H 'Host: YOUR_DOMAIN:5633' https://172.18.0.1:19443/ 2>/dev/null)
   if [ "$c2" = "200" ]; then
     ok dsh-public "公网 ${c:-000} / 本地 200（hairpin，非故障）"
   else
@@ -143,9 +143,9 @@ else
 fi
 
 # ---------- 3. 对外站点 ----------
-for pair in "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" \
-            "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" "<YOUR_DOMAIN> 200" \
-            "<YOUR_DOMAIN> 403" "<YOUR_DOMAIN> 401"; do
+for pair in "YOUR_DOMAIN 200" "YOUR_DOMAIN 200" "YOUR_DOMAIN 200" \
+            "YOUR_DOMAIN 200" "YOUR_DOMAIN 200" "YOUR_DOMAIN 200" \
+            "YOUR_DOMAIN 403" "YOUR_DOMAIN 401"; do
   d=${pair%% *}; want=${pair##* }
   c=""
   for _try in 1 2 3; do
@@ -165,11 +165,11 @@ else
 fi
 
 # ---------- 4. 证书余期 ----------
-for crt in "$B/conf/certs/<YOUR_DOMAIN>.crt"; do
+for crt in "$B/conf/certs/YOUR_DOMAIN.crt"; do
   [ -f "$crt" ] || { bad cert "missing $crt"; continue; }
   end=$(openssl x509 -in "$crt" -noout -enddate 2>/dev/null | cut -d= -f2)
   left=$(( ( $(date -d "$end" +%s 2>/dev/null || echo 0) - $(date +%s) ) / 86400 ))
-  if [ "$left" -gt 14 ]; then ok cert "<YOUR_DOMAIN> ${left}d"; else bad cert "<YOUR_DOMAIN> ${left}d"; fi
+  if [ "$left" -gt 14 ]; then ok cert "YOUR_DOMAIN ${left}d"; else bad cert "YOUR_DOMAIN ${left}d"; fi
 done
 
 # ---------- 5. 磁盘 ----------

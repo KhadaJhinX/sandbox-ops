@@ -1,12 +1,30 @@
-# frp 客户端配置示例
-serverAddr = "<YOUR_RELAY_SERVER>"
+# frp 客户端配置示例（2026-12-14 加入传输层调优，与线上一致）
+#
+# 踩坑（2026-12-14）：heartbeatTimeout 默认 60s 对高抖动线路太紧。
+#   沙箱→VPS RTT 11~154ms、mdev 58ms，一旦连续丢几个包，60s 就被判死
+#   → 隧道静默重连，浏览器看到 frp 的 502 / "connection closed"。
+#   放宽到 120s（间隔仍 20s，即允许连丢 6 次）后重连窗口消失。
+#   排查入口：502 时间点与 frpc 日志的重连时间一一对应。
+serverAddr = "YOUR_RELAY_SERVER"
 serverPort = 7000
 auth.method = "token"
-auth.token = "<YOUR_FRP_TOKEN>"
+auth.token = "YOUR_FRP_TOKEN"
+user = "YOUR_USER"
+loginFailExit = false
+
+[transport]
+protocol = "tcp"
+heartbeatInterval = 20
+heartbeatTimeout = 120
+dialServerTimeout = 20
+dialServerKeepalive = 60
+
+[transport.tls]
+enable = true
 
 [[proxies]]
 name = "ssh"
 type = "tcp"
 localIP = "127.0.0.1"
 localPort = 22
-remotePort = <YOUR_REMOTE_PORT>
+remotePort = YOUR_REMOTE_PORT
