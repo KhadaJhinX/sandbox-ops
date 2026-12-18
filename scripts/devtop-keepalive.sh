@@ -197,3 +197,6 @@ for _c in dsh wechat; do
     esac
   fi
 done
+
+# 心跳：供 healthcheck 判断保活本身是否在跑（日志只在有动作时写，稳态下是空的；healthcheck 里按 keep/.keepalive.beat 30 分钟判活）
+date +%s > ${KJ_ROOT:-/workspace/KhadaJhin}/keep/.keepalive.beat 2>/dev/null

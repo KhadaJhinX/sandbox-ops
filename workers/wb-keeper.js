@@ -85,8 +85,12 @@ async function beat(env) {
 /* ---------- 2) 桌面网关 ping ---------- */
 async function ping(env) {
   const url = env.GW_URL || DEFAULT_GW;
-  // 桌面网关需要 HTTP Basic（由 env.GW_BASIC 注入），否则返回 401，平台可能不记为「有会话」
-  const auth = 'Basic ' + btoa(env.GW_BASIC || '<user>:<pass>');
+  // 桌面网关需要 HTTP Basic，否则返回 401（口令由 GW_BASIC 绑定提供）
+  // 2026-12-10 安全修改：原为 env.GW_BASIC || 硬编码口令兜底 —— 兜底值会把口令写进
+  // 已部署到 Cloudflare 的 Worker 源码（账号内可读回）。现在必须由 secret_text 绑定提供，
+  // 缺失直接报错，不再静默回退。
+  if (!env.GW_BASIC) { return json({ ok: false, code: 0, error: 'GW_BASIC binding missing' }); }
+  const auth = 'Basic ' + btoa(env.GW_BASIC);
   const r1 = await fetch(url, { redirect: 'manual', headers: { authorization: auth } });
   const cookies = (r1.headers.getSetCookie ? r1.headers.getSetCookie() : [])
     .map((c) => c.split(';')[0])
