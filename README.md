@@ -109,7 +109,7 @@ scripts/
   domain-watch.py       域名/证书到期监控与告警
   crontab-watch.sh      crontab 漂移监控
   biz.sh                业务自动化调度 wrapper
-workers/                Cloudflare Workers 源码（wb-keeper / wb-watch）
+workers/                Cloudflare Workers 源码 + 绑定/部署/写预算说明（wb-keeper / wb-watch，见 workers/README.md）
 dsh/                    容器内远景：镜像 + 主进程监督 + 内存自限 + Chromium 治理（配 dsh/README.md）
 docs/                   十篇设计文档（迁移审计报告含环境细节，不随仓库公开）
 RESTORE.md              恢复手册：从零到可用

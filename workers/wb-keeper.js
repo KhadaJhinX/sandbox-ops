@@ -73,9 +73,13 @@ async function beat(env) {
   // 原逻辑是"失败就写"——沙箱一挂，每 3 分钟写 2 个键 = 960 次/天，一次长故障就能把
   // 免费额度（1000 写/天）冲爆，进而让 lastPull 停止更新、看门狗误报"沙箱失联"。
   // 改成"状态没变就不写"后，故障期只多写 2 次（刚进入 + 每小时整点）。
+  // 2026-12-19 写预算加固：状态偶发抖动（偶发非 200 又恢复）按原逻辑每次翻 2 键；
+  // 非整点变更需距上次写入 >=30 分钟才落盘（整点仍必写），最坏被压到 <=2 次/小时。
   const hourly = new Date().getMinutes() === 0;
   const prevCode = await env.WB.get('lastBeatCode');
-  if (String(r.status) !== prevCode || hourly) {
+  const lastBeatMs = Date.parse((await env.WB.get('lastBeat')) || '');
+  const canWriteBeat = !(Date.now() - lastBeatMs < 30 * 60 * 1000);
+  if (hourly || (String(r.status) !== prevCode && canWriteBeat)) {
     await env.WB.put('lastBeat', new Date().toISOString());
     await env.WB.put('lastBeatCode', String(r.status));
   }
@@ -101,9 +105,12 @@ async function ping(env) {
     const r2 = await fetch(loc, { headers: Object.assign(cookies ? { cookie: cookies } : {}, { authorization: auth }) });
     code2 = r2.status;
   }
-  // 同 beat：只在状态变化或整点写，避免故障期每分钟 2 次写把 KV 写额度打满
+  // 同 beat：整点必写；非整点状态变化须距上次写入 >=30 分钟才落盘（2026-12-19 加固）
   const codeNow = String(code2 || r1.status);
-  if (codeNow !== (await env.WB.get('lastPingCode')) || new Date().getMinutes() === 0) {
+  const prevPing = await env.WB.get('lastPingCode');
+  const lastPingMs = Date.parse((await env.WB.get('lastPing')) || '');
+  const canWritePing = !(Date.now() - lastPingMs < 30 * 60 * 1000);
+  if (new Date().getMinutes() === 0 || (codeNow !== prevPing && canWritePing)) {
     await env.WB.put('lastPing', new Date().toISOString());
     await env.WB.put('lastPingCode', codeNow);
   }

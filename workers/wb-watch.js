@@ -71,14 +71,17 @@ async function watch(env) {
     });
   }
 
-  // KV 写预算：原实现每次运行写 4 个键（lastWatch / watchAgeMin / watchLeft / watchResult），
-  // 15 分钟一次 = 384 次写/天，占掉免费额度（1000 写/天）的 38%，是 KV 告警的最大单项来源。
-  // 合并成 1 个 'watch' JSON 键 = 96 次写/天，信息量完全不变。
+  // KV 写预算：原实现每次运行写 4 个键（384 次写/天）→ 合并成 1 个 'watch' JSON 键（96 次/天）；
+  // 2026-12-19 二次压到整点才写（24 次/天），异常/恢复仍立即写，避免挤占免费额度（1000 写/天）。
+  let prevWatch = {};
+  try { prevWatch = JSON.parse((await env.WB.get('watch')) || '{}'); } catch (_) {}
+  const minute0 = new Date(now).getMinutes() === 0;
   const stamp = (obj) => env.WB.put('watch', JSON.stringify(
     Object.assign({ t: new Date(now).toISOString(), age: ageMin, left }, obj)));
 
   if (!found.length) {
-    await stamp({ res: 'ok' });
+    // 正常态：整点写一次；若上一轮是异常态（res !== ok）则立即写恢复
+    if (minute0 || prevWatch.res !== 'ok') await stamp({ res: 'ok' });
     return { ok: true, ageMin, left, sent: 0 };
   }
 
