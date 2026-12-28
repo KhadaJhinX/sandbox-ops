@@ -52,7 +52,9 @@ fi
 
 # 2.55) cpolar SSH 进机通道常驻（<YOUR_TUNNEL_HOST>:<YOUR_PORT> 是唯一进机通道；
 #       Windows 侧 -R 2222 反向隧道也靠它，断了三端记忆同步就全"本地离线"）
-[ -f /workspace/KhadaJhin/keep/cpolar-ssh-up.sh ] && /bin/bash /workspace/KhadaJhin/keep/cpolar-ssh-up.sh
+# 2026-12-28: 旧 cpolar-ssh-up.sh 与 devtop-keepalive.sh 的 cpolar-up.sh 抢 22625（Remote Port 已被占用，反复断），
+# 统一交给 cpolar-up.sh（CPOLAR_ROLE=main）守护，停用旧入口。
+# [ -f /workspace/KhadaJhin/keep/cpolar-ssh-up.sh ] && /bin/bash /workspace/KhadaJhin/keep/cpolar-ssh-up.sh
 
 # 2.6) （2026-11-16 已移除）原 cpolar 香港备用隧道 + dsh-http 桥容器
 #      cpolar 账号下只保留 SSH 进机通道那一条（2.55）；dsh 主入口走 frp（2.7）
