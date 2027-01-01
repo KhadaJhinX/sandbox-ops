@@ -186,17 +186,12 @@ if [ "${_n:-0}" -lt 7 ]; then
 fi
 
 # ---- 9) DSH 自愈 ----
-# dsh / wechat 拉起（2026-12-13 改循环：新增 wechat 容器自愈，同一套 DISABLE 开关）
-for _c in dsh wechat; do
-  # 禁用开关：存在 DISABLE 文件则不自动拉起（临时停服务用）
-  [ -f "${KJ_ROOT:-/workspace/KhadaJhin}/keep/$_c/DISABLE" ] && continue
-  if ! docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "$_c"; then
-    case "$_c" in
-      dsh)    /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/dsh/dsh-up.sh 9>&- ;;
-      wechat) /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/wechat/wechat-up.sh 9>&- ;;
-    esac
+# 公开版仅保留 dsh；其它私有容器的自愈循环不在此镜像（2027-01-01 脱敏）
+if [ ! -f "${KJ_ROOT:-/workspace/KhadaJhin}/keep/dsh/DISABLE" ]; then
+  if ! docker ps --format "{{.Names}}" 2>/dev/null | grep -qx dsh; then
+    /bin/bash ${KJ_ROOT:-/workspace/KhadaJhin}/keep/dsh/dsh-up.sh 9>&- || true
   fi
-done
+fi
 
 # 心跳：供 healthcheck 判断保活本身是否在跑（日志只在有动作时写，稳态下是空的；healthcheck 里按 keep/.keepalive.beat 30 分钟判活）
 date +%s > ${KJ_ROOT:-/workspace/KhadaJhin}/keep/.keepalive.beat 2>/dev/null

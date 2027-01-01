@@ -661,7 +661,7 @@ pgrep -x mihomo >/dev/null 2>&1 && ok "proxy:mihomo" "running（已开）" || sk
 #   ① 原判据 grep 字面量 `127.0.0.1:2222`，但 sshd 实际绑的是 `[::1]:2222`
 #      （GatewayPorts clientspecified 下 -R 只落 v6 回环）→ **永远匹配不上，永远 WARN**。
 #      「永远亮着的告警」和「永远不亮的告警」同一种病，都会被训练成无视。
-#   ② 就算匹配上也只证明"端口有人听"。当天 C2 的 /tmp/fwd.py 抢了 0.0.0.0:2222
+#   ② 就算匹配上也只证明"端口有人听"。当天一个转发脚本（/tmp/fwd.py）抢了 0.0.0.0:2222
 #      转发到不存在的目标 —— TCP 能建连、SSH 立刻被 close，而判据照样报"监听中"。
 #      所以判据改成看**占用者是不是 sshd**，而不是看端口有没有人应。
 _l22=$(ss -ltnp 2>/dev/null | awk '$4 ~ /:2222$/ {print $4 "|" ($0 ~ /sshd/ ? "sshd" : "other")}')
