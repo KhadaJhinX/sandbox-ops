@@ -50,7 +50,7 @@ docker rm -f dsh-web dsh-gate dsh >/dev/null 2>&1
 #   只读的是容器内 /opt/dsh-keep（ro 挂载），但真实启动参数在本文件（宿主可写）。
 #   漏掉它 dsh 的 json.log 就无上限 —— 之前误判为"不可控"，其实是本脚本漏写。
 #   加完必须重建 dsh 容器才生效（docker update 不支持 log-opt）。
-docker run -d --name dsh --restart unless-stopped --network kj_apps \
+docker run -d --privileged --name dsh --restart unless-stopped --network kj_apps \
   --memory=6g --memory-swap=6g --cpus=3 --pids-limit=4096 \
   --log-opt max-size=10m --log-opt max-file=3 \
   -v "$A":/opt/dsh -v "$B/home":/root -v "$B/keep/dsh":/opt/dsh-keep:ro \

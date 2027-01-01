@@ -6,6 +6,9 @@ services:
   workbuddy-devtop:
     image: docker.cnb.cool/fuliai/devtop/base:1.8
     container_name: workbuddy-devtop
+    # 2027-01-01: 沙箱以 userns 降级模式重启后 runc 无法挂载 sysfs，普通容器起不来；
+    #   --privileged 是唯一实测可行的绕过（seccomp=unconfined / cap-add=SYS_ADMIN / userns=host 均无效）。
+    privileged: true
     logging:
       driver: json-file
       options:

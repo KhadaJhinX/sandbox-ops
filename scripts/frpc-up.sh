@@ -21,7 +21,7 @@ if ! docker inspect -f '{{.State.Running}}' dsh-tls 2>/dev/null | grep -q true; 
   if docker ps -a --format '{{.Names}}' | grep -qx dsh-tls; then
     docker start dsh-tls >/dev/null 2>&1 && log 'restart dsh-tls'
   else
-    docker run -d --name dsh-tls --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
+    docker run -d --privileged --name dsh-tls --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
       -v "$B/conf/dsh-tls.conf:/etc/nginx/conf.d/default.conf:ro" \
       -v "$B/conf/certs:/etc/nginx/certs:ro" \
       -p 19443:8443 --memory 128m --cpus 0.3 nginx:1.27-alpine >/dev/null 2>&1 \

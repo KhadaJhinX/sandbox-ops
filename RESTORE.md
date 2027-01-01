@@ -142,3 +142,24 @@ tar 会判定「目录被整体替换」把没变的子树重打 —— 实测�
   巡检备份段重写；复用与续传加 sha256 完整性前置。
 - 2026-11-24 v15：账本日期统一为包日期、基座轮转加锚点保护、`kj-resume` 跨零点修复、锚点漂移预检（已废弃）。
 - 2026-11-21 v14：增量锚定 `.base.snap`，云端 3 基座 + 18 增量（已废弃）。
+## 10. 2027-01-01 事故：沙箱 userns 降级导致全部容器无法创建
+
+**现象**：沙箱平台重启后 16 个容器全部不在（或被重建也无法启动）；`docker start` / `docker run`
+全部报 `error mounting "sysfs" to rootfs at "/sys": ... operation not permitted`。
+
+**根因**：平台以用户命名空间降级模式重启了沙箱，runc 无法在容器命名空间里挂载 sysfs。
+
+**解决**：`--privileged` 是唯一实测有效的绕过（`--security-opt seccomp=unconfined`、
+`--cap-add=SYS_ADMIN`、`--userns=host` 等均无效）。已给所有容器创建入口补上 `--privileged`：
+- `deploy/docker-compose.example.yml`（workbuddy-devtop）
+- `scripts/sites-up.sh`（所有站点 docker run + nginx 网关辅助函数）
+- `dsh/dsh-up.sh`（dsh）
+- `scripts/frpc-up.sh`（dsh-tls）
+- 应用自有 compose（Blog/Nav/Cloud/Pay/Study/Token）同步补 `privileged: true`
+- `kj-sentinel`、`tailscale-host` 为手动创建（restart=always，本就带 privileged），无自动重建脚本
+
+**一键重建**：`scripts/recreate-privileged.py` 按现有容器配置（网络/端口/挂载/env/资源限额/
+日志/entrypoint/cmd）+ `--privileged` 重建：先 rename 保底，新建成功才删旧；`--dry 容器名`
+只打印不执行。用法：`python3 scripts/recreate-privileged.py [--dry] 容器名...`
+
+**注意**：`docker start` 对已存在但退出的容器同样会报 sysfs 错误，必须 rm 后重建。

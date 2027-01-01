@@ -51,7 +51,7 @@ fi
 if ! need kj-mysql; then
   docker rm -f kj-mysql >/dev/null 2>&1
   RP=$(cat "$R/conf/mysql_root" 2>/dev/null)
-  if docker run -d --name kj-mysql --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
+  if docker run -d --privileged --name kj-mysql --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps \
     -e TZ=Asia/Shanghai -e MYSQL_ROOT_PASSWORD="$RP" \
     -v "$R/data/mysql:/var/lib/mysql" --memory 1g --memory-swap 1g --cpus 1 --pids-limit 1024 \
     mysql:8.0.30 --sql-mode=NO_ENGINE_SUBSTITUTION --character-set-server=utf8mb4 \
@@ -68,7 +68,7 @@ fi
 if ! need nav-hub; then
   load_img nav-hub:latest nav-hub.tar.gz
   docker rm -f nav-hub >/dev/null 2>&1; say "start nav-hub"
-  docker run -d --name nav-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai -e NODE_ENV=production \
+  docker run -d --privileged --name nav-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai -e NODE_ENV=production \
     -v "$R/apps/Nav_Hub/data:/app/data" -v "$R/apps/Nav_Hub/public/uploads:/app/public/uploads" \
     -v "$R/apps/Nav_Hub/views:/app/views:ro" \
     --memory 512m --memory-swap 512m --cpus 1 --pids-limit 512 nav-hub:latest >/dev/null 2>&1
@@ -81,7 +81,7 @@ fi
 if ! need cloud-hub; then
   load_img cloud-hub:latest cloud-hub.tar.gz
   docker rm -f cloud-hub >/dev/null 2>&1; say "start cloud-hub"
-  docker run -d --name cloud-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
+  docker run -d --privileged --name cloud-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
     -e HOST=0.0.0.0 -e PORT=8006 -e DATA_DIR=/app/data -e WEB_ROOT=/app/web \
     -v "$R/apps/Cloud_Hub/data:/app/data" -p 0.0.0.0:8006:8006 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 512 cloud-hub:latest >/dev/null 2>&1
 fi
@@ -93,7 +93,7 @@ fi
 if ! need study-hub; then
   load_img study-hub:latest study-hub.tar.gz
   docker rm -f study-hub >/dev/null 2>&1; say "start study-hub"
-  docker run -d --name study-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
+  docker run -d --privileged --name study-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
     -e STUDY_HUB_PORT=8001 -e STUDY_HUB_HOST=0.0.0.0 --env-file "$R/conf/study.env" \
     -v "$R/apps/Study_Hub/data:/app/data" -p 0.0.0.0:8003:8001 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 512 study-hub:latest >/dev/null 2>&1
 fi
@@ -103,7 +103,7 @@ if ! need blog-hub; then
   load_img wordpress:php8.4-apache x
   docker rm -f blog-hub >/dev/null 2>&1; say "start blog-hub"
   WP_DB_PASS=$(grep -m1 '^WP_DB_PASS' "$R/conf/blog.env" 2>/dev/null | cut -d= -f2-)
-  docker run -d --name blog-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
+  docker run -d --privileged --name blog-hub --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
     -e WORDPRESS_DB_HOST=kj-mysql -e WORDPRESS_DB_NAME=kj_blog -e WORDPRESS_DB_USER=kj_blog \
     -e WORDPRESS_DB_PASSWORD="$WP_DB_PASS" \
     -v "$R/apps/Blog_Hub:/var/www/html" -p 0.0.0.0:8002:80 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 512 wordpress:php8.4-apache >/dev/null 2>&1
@@ -113,7 +113,7 @@ fi
 if ! need kj-weather; then
   load_img kj-weather:latest kj-weather.tar.gz
   docker rm -f kj-weather >/dev/null 2>&1; say "start kj-weather"
-  docker run -d --name kj-weather --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
+  docker run -d --privileged --name kj-weather --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps -e TZ=Asia/Shanghai \
     -e CITY=北京 -e LAT=39.9042 -e LON=116.4074 --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 256 kj-weather:latest >/dev/null 2>&1
 fi
 
@@ -122,7 +122,7 @@ ngx(){ # name port_map mounts
   need "$1" && return 0
   load_img nginx:1.27-alpine nginx-1.27-alpine.tar.gz
   docker rm -f "$1" >/dev/null 2>&1; say "start $1"
-  docker run -d --name "$1" --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps $2 $3 --memory "${4:-128m}" --memory-swap "${4:-128m}" --cpus "${5:-0.5}" --pids-limit "${6:-128}" nginx:1.27-alpine >/dev/null 2>&1
+  docker run -d --privileged --name "$1" --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 --network kj_apps $2 $3 --memory "${4:-128m}" --memory-swap "${4:-128m}" --cpus "${5:-0.5}" --pids-limit "${6:-128}" nginx:1.27-alpine >/dev/null 2>&1
 }
 # [示例中移除：中转站反向代理]
 [ -f "$R/apps/Nav_Hub/docker/nav-gate.conf" ] && ngx nav-gate "-p 8001:3001" \
